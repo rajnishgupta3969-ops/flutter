@@ -3722,9 +3722,14 @@
       const url = $("#serverpod-url-inp").value.trim();
       try {
         const res = await api("POST", "/api/auth/serverpod-test", { url });
-        serverpodConfig = res.serverpod;
+        if (res.reachable) {
+          const saved = await api("PUT", "/api/auth/serverpod-config", { url, enabled: true });
+          serverpodConfig = saved.serverpod;
+        } else {
+          serverpodConfig = res.serverpod;
+        }
         renderAuthUI();
-        showToast(res.reachable ? "Serverpod connected!" : "Serverpod offline — using Local Auth.");
+        showToast(res.reachable ? "Serverpod connected & bridge enabled!" : "Serverpod offline — run setup_serverpod.ps1 or keep Local Auth.");
       } catch (err) {
         showToast(err.message);
       }

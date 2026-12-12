@@ -1,0 +1,16 @@
+class: ActivationPin
+table: astra_activation_pin
+fields:
+  pinHash: String
+  masked: String
+  planId: String
+  days: int
+  note: String?
+  used: bool
+  usedByUserId: int?
+  usedAt: DateTime?
+  createdAt: DateTime
+indexes:
+  pin_hash_idx:
+    fields: pinHash
+    unique: true

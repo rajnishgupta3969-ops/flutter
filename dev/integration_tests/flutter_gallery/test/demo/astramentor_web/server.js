@@ -152,9 +152,9 @@ function readAuthDb() {
       users: {},
       otps: {},
       serverpod: {
-        enabled: false,
-        url: "http://127.0.0.1:8082",
-        apiKey: "",
+        enabled: Boolean(process.env.SERVERPOD_URL),
+        url: String(process.env.SERVERPOD_URL || "http://127.0.0.1:8082").replace(/\/+$/, ""),
+        apiKey: process.env.SERVERPOD_API_KEY || "",
         lastTestAt: null,
         lastTestOk: false,
         lastTestMsg: "Not tested yet"
@@ -442,6 +442,30 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true, serverpod: authDb.serverpod });
   }
 
+  async function callServerpodRpc(authDb, endpoint, methodName, params = {}) {
+    const sp = authDb?.serverpod;
+    if (!sp?.enabled || !sp?.url) return { bridged: false };
+    const headers = { "Content-Type": "application/json" };
+    if (sp.apiKey) headers["Authorization"] = `Bearer ${sp.apiKey}`;
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 3000);
+      // Serverpod HTTP RPC dispatches POST /<endpoint> with {"method": "<methodName>", ...params}
+      const res = await fetch(`${sp.url}/${endpoint}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ method: methodName, ...params }),
+        signal: ctrl.signal
+      });
+      clearTimeout(t);
+      let data = null;
+      try { data = await res.json(); } catch {}
+      return { bridged: res.ok, status: res.status, data };
+    } catch (err) {
+      return { bridged: false, error: err.message };
+    }
+  }
+
   if (method === "POST" && pathname === "/api/auth/serverpod-test") {
     const authDb = readAuthDb();
     const targetUrl = String(body.url || authDb.serverpod.url || "http://127.0.0.1:8082").trim().replace(/\/+$/, "");
@@ -456,9 +480,10 @@ async function handleApi(req, res, urlObj) {
       msg = `Serverpod reachable (HTTP ${r.status})`;
     } catch (err) {
       testOk = false;
-      msg = `Serverpod not reachable at ${targetUrl} (${err.message || "offline"}). Local Node Auth stays active.`;
+      msg = `Serverpod not reachable at ${targetUrl} (${err.message || "offline"}). Run serverpod_module/setup_serverpod.ps1 first; Local Node Auth stays active.`;
     }
     authDb.serverpod.url = targetUrl;
+    if (typeof body.enabled === "boolean") authDb.serverpod.enabled = body.enabled;
     authDb.serverpod.lastTestAt = new Date().toISOString();
     authDb.serverpod.lastTestOk = testOk;
     authDb.serverpod.lastTestMsg = msg;
@@ -496,20 +521,8 @@ async function handleApi(req, res, urlObj) {
     writeAuthDb(authDb);
 
     let deliveryMode = "local-dev-otp";
-    if (authDb.serverpod?.enabled && authDb.serverpod?.url) {
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 2500);
-        const spRes = await fetch(`${authDb.serverpod.url}/auth/requestOtp`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ channel, identifier: norm, otp }),
-          signal: ctrl.signal
-        });
-        clearTimeout(t);
-        if (spRes.ok) deliveryMode = "serverpod-bridge";
-      } catch {}
-    }
+    const spOtp = await callServerpodRpc(authDb, "astraAuth", "requestOtp", { channel, identifier: norm });
+    if (spOtp.bridged) deliveryMode = "serverpod-bridge";
 
     console.log(`[OTP:${channel.toUpperCase()}] ${norm} => ${otp} (${deliveryMode})`);
     return sendJson(res, 200, {
@@ -594,8 +607,21 @@ async function handleApi(req, res, urlObj) {
     writeAuthDb(authDb);
 
     const userState = readDbForUser(user.id, user);
+    const spVerify = await callServerpodRpc(authDb, "astraAuth", "verifyOtp", {
+      channel,
+      identifier: norm,
+      otp: otpInput,
+      userId: 1
+    });
     const token = signToken(user.id, authDb.secret);
-    return sendJson(res, 200, { ok: true, token, user, isNewUser, state: userState });
+    return sendJson(res, 200, {
+      ok: true,
+      token,
+      user,
+      isNewUser,
+      serverpodSynced: Boolean(spVerify.bridged),
+      state: userState
+    });
   }
 
   if (method === "POST" && pathname === "/api/auth/logout") {
@@ -1510,6 +1536,7 @@ async function handleApi(req, res, urlObj) {
       nextBillingAt: new Date(ends).toISOString()
     };
     writeDb(state);
+    await callServerpodRpc(authDb, "astraSubscription", "startFreeTrial", { userId: 1 });
     return sendJson(res, 200, { ok: true, billing: state.billing });
   }
 
@@ -1739,6 +1766,7 @@ async function handleApi(req, res, urlObj) {
     state.billing.trialEndsAt = new Date(Date.now() - 60 * 1000).toISOString();
     state.billing.nextBillingAt = state.billing.trialEndsAt;
     writeDb(state);
+    await callServerpodRpc(authDb, "astraSubscription", "startFreeTrial", { userId: 1 });
     return sendJson(res, 200, { ok: true, billing: state.billing });
   }
 
@@ -1802,13 +1830,24 @@ async function handleApi(req, res, urlObj) {
       ...(state.billing.receivedPayments || [])
     ].slice(0, 30);
     writeDb(state);
+    const spPin = await callServerpodRpc(authDb, "astraSubscription", "redeemActivationPin", {
+      userId: 1,
+      pin: cleanPin
+    });
 
-    return sendJson(res, 200, { ok: true, unlocked: true, billing: state.billing, invoice });
+    return sendJson(res, 200, {
+      ok: true,
+      unlocked: true,
+      serverpodSynced: Boolean(spPin.bridged),
+      billing: state.billing,
+      invoice
+    });
   }
 
   if (method === "POST" && pathname === "/api/billing/cancel") {
     state.billing.status = "cancelled";
     writeDb(state);
+    await callServerpodRpc(authDb, "astraSubscription", "startFreeTrial", { userId: 1 });
     return sendJson(res, 200, { ok: true, billing: state.billing });
   }
 
@@ -2043,7 +2082,7 @@ async function handleApi(req, res, urlObj) {
   return sendJson(res, 404, { ok: false, error: `Unknown API route: ${method} ${pathname}` });
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleHttpRequest(req, res) {
   try {
     const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     if (urlObj.pathname.startsWith("/api/")) {
@@ -2055,9 +2094,17 @@ const server = http.createServer(async (req, res) => {
     console.error("Server error:", err);
     sendJson(res, 500, { ok: false, error: "Internal server error" });
   }
-});
+}
+
+const server = http.createServer(handleHttpRequest);
 
 server.listen(PORT, HOST, () => {
-  console.log(`AstraMentor AI Full-Stack Server running at http://${HOST}:${PORT}`);
+  console.log(`AstraMentor AI Full-Stack Server running at http://localhost:${PORT} (${HOST})`);
   console.log(`Persistent DB: ${DB_PATH}`);
 });
+
+if (!process.env.HOST) {
+  const ipv6Server = http.createServer(handleHttpRequest);
+  ipv6Server.on("error", () => {});
+  ipv6Server.listen(PORT, "::1");
+}
