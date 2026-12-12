@@ -2,8 +2,14 @@
 <html lang="en" data-theme="nebula">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AstraMentor AI — Time-Aware Study, Routine &amp; Career OS</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#8b5cf6" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <title>AstraMentor AI — Mobile Study, Routine &amp; Career OS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -778,36 +784,12 @@
 
             <div class="divider"></div>
             <div class="panel-head" style="margin-bottom:6px;">
-              <div>
-                <h4>💳 Connect Razorpay Gateway (Auto-Verify UPI Payments)</h4>
-                <p class="muted" style="font-size:0.78rem;">Apni Razorpay Key ID &amp; Secret daalein — payments automatically verify hokar aapke <code>rajnishgupta3969-1@okaxis</code> linked account par settle hongi.</p>
-              </div>
-              <span class="subj-cat" id="razorpay-status-pill">Keys Needed</span>
+              <h4>Your Payment &amp; Verification Status</h4>
+              <span class="subj-cat" id="razorpay-status-pill">Direct UPI Ready</span>
             </div>
-            <form id="razorpay-config-form" class="stacked-form">
-              <div class="form-row-2">
-                <label class="field">
-                  <span>Razorpay Key ID</span>
-                  <input type="text" id="rzp-key-id-inp" class="input-field" placeholder="rzp_test_... or rzp_live_..." />
-                </label>
-                <label class="field">
-                  <span>Razorpay Key Secret (Server-Only)</span>
-                  <input type="password" id="rzp-key-secret-inp" class="input-field" placeholder="Enter Key Secret" />
-                </label>
-              </div>
-              <div class="btn-group">
-                <button type="submit" class="btn btn-primary">✓ Save Razorpay Keys</button>
-                <button type="button" class="btn btn-glow" id="rzp-gen-link-btn">⚡ Create Razorpay ₹99 UPI Link</button>
-                <button type="button" class="btn btn-ghost hidden" id="rzp-disconnect-btn">Clear Keys</button>
-              </div>
-            </form>
-            <div id="rzp-link-preview" class="ai-rationale-box hidden" style="margin-top:8px;"></div>
-
-            <div class="divider"></div>
-            <div class="panel-head" style="margin-bottom:6px;">
-              <h4>Received UPI Payments &amp; UTR Log</h4>
-              <button type="button" class="btn btn-sm btn-ghost" id="record-manual-upi-btn">+ Log Received UTR</button>
-            </div>
+            <p class="muted" style="font-size:0.8rem;margin-bottom:8px;">
+              Instant activation ke liye <strong>Pay via Razorpay</strong> use karein, ya QR scan karke 12-digit UTR submit karein (owner verification ke baad activate hoga).
+            </p>
             <div class="ledger-list" id="received-upi-list"></div>
           </div>
 
@@ -1334,6 +1316,11 @@
         </label>
         <button type="button" class="btn btn-ghost danger-btn" id="reset-all-data-btn">↺ Factory Reset</button>
       </div>
+      <div class="divider"></div>
+      <div class="btn-group" style="justify-content:space-between;width:100%;">
+        <button type="button" class="btn btn-sm btn-primary hidden" id="pwa-install-btn">📲 Install Mobile App</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="open-owner-panel-btn">🛡 Owner Admin Console (PIN)</button>
+      </div>
     </div>
   </div>
 
@@ -1470,6 +1457,66 @@
       </div>
     </div>
   </div>
+
+  <!-- MODAL: Owner Admin Console (Protected by Server Owner PIN) -->
+  <div class="modal-backdrop hidden" id="owner-modal">
+    <div class="modal glass-card modal-lg">
+      <div class="panel-head">
+        <div>
+          <h3>🛡 Owner Admin Console (Private)</h3>
+          <p class="muted" style="font-size:0.8rem;">Sirf Owner ke liye — Server Razorpay keys configure karein aur customer UTRs approve/reject karein.</p>
+        </div>
+        <button class="icon-btn" data-close-modal="owner-modal">✕</button>
+      </div>
+
+      <form id="owner-pin-form" class="inline-form" style="margin-top:10px;">
+        <input type="password" id="owner-pin-inp" class="input-field" placeholder="Enter Owner PIN (default: 9900 or env OWNER_PIN)" required />
+        <button type="submit" class="btn btn-primary">Unlock</button>
+      </form>
+
+      <div id="owner-admin-body" class="hidden">
+        <div class="divider"></div>
+        <div class="panel-head" style="margin-bottom:6px;">
+          <h4>💳 Server Razorpay Gateway (Private Keys)</h4>
+          <span class="subj-cat" id="owner-rzp-status">Not Configured</span>
+        </div>
+        <form id="razorpay-config-form" class="stacked-form">
+          <div class="form-row-2">
+            <label class="field">
+              <span>Razorpay Key ID</span>
+              <input type="text" id="rzp-key-id-inp" class="input-field" placeholder="rzp_test_... or rzp_live_..." />
+            </label>
+            <label class="field">
+              <span>Razorpay Key Secret</span>
+              <input type="password" id="rzp-key-secret-inp" class="input-field" placeholder="Enter Key Secret" />
+            </label>
+          </div>
+          <div class="btn-group">
+            <button type="submit" class="btn btn-primary">Save Server Razorpay Keys</button>
+            <button type="button" class="btn btn-glow" id="rzp-gen-link-btn">⚡ Create ₹99 Payment Link</button>
+            <button type="button" class="btn btn-ghost hidden" id="rzp-disconnect-btn">Clear Keys</button>
+          </div>
+        </form>
+        <div id="rzp-link-preview" class="ai-rationale-box hidden" style="margin-top:8px;"></div>
+
+        <div class="divider"></div>
+        <div class="panel-head" style="margin-bottom:6px;">
+          <h4>📥 Pending Customer UTR Verifications</h4>
+          <button type="button" class="btn btn-sm btn-ghost" id="owner-refresh-btn">↻ Refresh</button>
+        </div>
+        <div class="ledger-list" id="owner-pending-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile App Bottom Navigation Bar -->
+  <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="mbn-item active" data-view="overview"><span>✦</span><small>Home</small></button>
+    <button type="button" class="mbn-item" data-view="subjects"><span>◈</span><small>Subjects</small></button>
+    <button type="button" class="mbn-item" data-view="planner"><span>◷</span><small>Planner</small></button>
+    <button type="button" class="mbn-item" data-view="routine"><span>◎</span><small>Routine</small></button>
+    <button type="button" class="mbn-item mbn-pro" data-view="earning"><span>₹</span><small>₹99 Pro</small></button>
+  </nav>
 
   <!-- Toast Notification -->
   <div class="toast-container" id="toast-container"></div>
