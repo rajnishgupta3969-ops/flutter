@@ -1,0 +1,12 @@
+class: OtpChallenge
+table: astra_otp_challenge
+fields:
+  channel: String
+  identifier: String
+  otpHash: String
+  expiresAt: DateTime
+  attempts: int
+indexes:
+  otp_channel_idx:
+    fields: channel, identifier
+    unique: true

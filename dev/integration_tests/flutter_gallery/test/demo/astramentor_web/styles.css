@@ -1990,3 +1990,17 @@ html, body {
 @media (max-width: 980px) {
   .upi-connect-card { grid-template-columns: 1fr; }
 }
+
+.qr-white-frame {
+  padding: 12px;
+  background: #ffffff;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+}
+.qr-white-frame canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}

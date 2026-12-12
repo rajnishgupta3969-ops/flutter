@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updatedAt": "2026-12-12T19:20:06.289Z",
+  "updatedAt": "2026-12-12T19:37:43.726Z",
   "profile": {
     "name": "Scholar",
     "dailyFocusGoalMins": 180,
@@ -498,16 +498,17 @@
   "billing": {
     "planId": "trial",
     "status": "trial",
-    "trialStartedAt": "2026-12-12T19:19:39.387Z",
-    "trialEndsAt": "2026-12-19T19:19:39.387Z",
-    "nextBillingAt": "2026-12-19T19:19:39.387Z",
+    "trialStartedAt": "2026-12-12T19:37:43.725Z",
+    "trialEndsAt": "2026-12-19T19:37:43.725Z",
+    "nextBillingAt": "2026-12-19T19:37:43.725Z",
     "paymentMethod": "UPI / Direct QR",
     "upiId": "",
     "merchantUpi": {
       "upiId": "rajnishgupta3969-1@okaxis",
       "payeeName": "Rajnish Gupta",
       "connected": true,
-      "updatedAt": "2026-12-12T19:20:06.288Z"
+      "locked": true,
+      "updatedAt": "2026-12-13T00:49:45+05:30"
     },
     "receivedPayments": [],
     "invoices": []
@@ -526,7 +527,7 @@
         "rewardINR": 20,
         "penaltyCoins": 30,
         "status": "active",
-        "createdAt": "2026-12-12T19:19:39.387Z"
+        "createdAt": "2026-12-12T19:37:43.725Z"
       }
     ],
     "bounties": [
@@ -597,7 +598,7 @@
         "label": "Welcome 7-Day Trial Bonus",
         "amountINR": 25,
         "type": "credit",
-        "ts": "2026-12-12T19:19:39.387Z"
+        "ts": "2026-12-12T19:37:43.725Z"
       }
     ],
     "vivaHistory": []
@@ -615,7 +616,7 @@
       "2026-12-13": {
         "blocks": [
           {
-            "id": "blk_hab_h_sch_1_l2jt",
+            "id": "blk_hab_h_sch_1_vomd",
             "time": "07:10",
             "duration": 20,
             "title": "Sunlight + 500ml water before screens",
@@ -626,7 +627,7 @@
             "done": true
           },
           {
-            "id": "blk_study_tfp6hl",
+            "id": "blk_study_r4izgq",
             "time": "07:30",
             "duration": 75,
             "title": "Computer Science & AI: Master Graph Algorithms & build portfolio notes",
@@ -637,7 +638,7 @@
             "done": false
           },
           {
-            "id": "blk_brk_xdl0sj",
+            "id": "blk_brk_sktgcr",
             "time": "08:45",
             "duration": 15,
             "title": "Screen-Free Reset: Walk, Water & Eye Rest",
@@ -648,7 +649,7 @@
             "done": false
           },
           {
-            "id": "blk_study_62juha",
+            "id": "blk_study_v9fdfo",
             "time": "09:00",
             "duration": 60,
             "title": "Mathematics & Logic: Partial derivatives, Jacobians & chain rule",
@@ -659,7 +660,7 @@
             "done": false
           },
           {
-            "id": "blk_brk_doilgf",
+            "id": "blk_brk_och4ih",
             "time": "10:00",
             "duration": 15,
             "title": "Screen-Free Reset: Walk, Water & Eye Rest",
@@ -670,7 +671,7 @@
             "done": false
           },
           {
-            "id": "blk_study_faurtw",
+            "id": "blk_study_k4m7sg",
             "time": "10:15",
             "duration": 75,
             "title": "Computer Science & AI: Build Backpropagation & Mini-GPT in Python",
@@ -681,7 +682,7 @@
             "done": false
           },
           {
-            "id": "blk_brk_jcly5n",
+            "id": "blk_brk_m42161",
             "time": "11:30",
             "duration": 15,
             "title": "Screen-Free Reset: Walk, Water & Eye Rest",
@@ -692,7 +693,7 @@
             "done": false
           },
           {
-            "id": "blk_study_nji1o2",
+            "id": "blk_study_8x1i4e",
             "time": "11:45",
             "duration": 60,
             "title": "Mathematics & Logic: Partial derivatives, Jacobians & chain rule",
@@ -703,7 +704,7 @@
             "done": false
           },
           {
-            "id": "blk_brk_tq2lr4",
+            "id": "blk_brk_mlchzr",
             "time": "12:45",
             "duration": 15,
             "title": "Screen-Free Reset: Walk, Water & Eye Rest",
@@ -714,7 +715,7 @@
             "done": false
           },
           {
-            "id": "blk_fix_lunch_ykeu",
+            "id": "blk_fix_lunch_834k",
             "time": "13:00",
             "duration": 45,
             "title": "Lunch & Midday Unplug",
@@ -725,7 +726,7 @@
             "done": false
           },
           {
-            "id": "blk_hab_h_sch_4_kk4c",
+            "id": "blk_hab_h_sch_4_ginu",
             "time": "18:00",
             "duration": 25,
             "title": "Brisk walk or mobility reset",
@@ -736,7 +737,7 @@
             "done": false
           },
           {
-            "id": "blk_recall_3hfm8g",
+            "id": "blk_recall_um6cqk",
             "time": "18:25",
             "duration": 25,
             "title": "Active Recall Flashcards & Scratchpad Summary",
@@ -747,7 +748,7 @@
             "done": false
           },
           {
-            "id": "blk_hab_h_sch_5_7xn6",
+            "id": "blk_hab_h_sch_5_jei9",
             "time": "21:45",
             "duration": 20,
             "title": "Evening 3-line Shutdown & Tomorrow's 1st Task",
@@ -1275,42 +1276,42 @@
         {
           "sender": "ai",
           "text": "Welcome! I'm Dr. Arya Vance. Tell me what you're building or studying in CS/AI—let's turn theory into shipped proof.",
-          "ts": 1797103179387
+          "ts": 1797104263725
         }
       ],
       "julian": [
         {
           "sender": "ai",
           "text": "Hello scholar. Mathematics isn't memorization—it's pattern compression. Where do you feel stuck right now?",
-          "ts": 1797103179387
+          "ts": 1797104263725
         }
       ],
       "elena": [
         {
           "sender": "ai",
           "text": "Hi there! I'm Dr. Elena Rostova. Whether you're navigating pre-med, biotech, or dense biology chapters, let's optimize your retention.",
-          "ts": 1797103179387
+          "ts": 1797104263725
         }
       ],
       "marcus": [
         {
           "sender": "ai",
           "text": "Good to connect. I'm Marcus. Let's align your daily study habits with high-leverage market opportunities.",
-          "ts": 1797103179387
+          "ts": 1797104263725
         }
       ],
       "sora": [
         {
           "sender": "ai",
           "text": "Hey creator! I'm Sora. Let's sharpen your visual taste, interaction craft, and design engineering portfolio.",
-          "ts": 1797103179387
+          "ts": 1797104263725
         }
       ],
       "kai": [
         {
           "sender": "ai",
           "text": "Coach Kai here. Motivation fades; well-designed routines win. What's the biggest friction in your daily schedule?",
-          "ts": 1797103179387
+          "ts": 1797104263725
         }
       ]
     },
@@ -1540,7 +1541,7 @@
         "title": "Weekly Focus & Study Insights",
         "subjectId": "",
         "content": "Key focus this week:\n- Practice active recall before checking notes\n- Ship 1 small project milestone every 48 hours\n",
-        "updatedAt": "2026-12-12T19:19:39.388Z"
+        "updatedAt": "2026-12-12T19:37:43.725Z"
       }
     ]
   }

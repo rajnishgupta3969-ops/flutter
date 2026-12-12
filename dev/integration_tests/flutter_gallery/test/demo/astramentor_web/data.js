@@ -610,6 +610,7 @@
         upiId: "rajnishgupta3969-1@okaxis",
         payeeName: "Rajnish Gupta",
         connected: true,
+        locked: true,
         updatedAt: "2026-12-13T00:49:45+05:30"
       },
       receivedPayments: [],

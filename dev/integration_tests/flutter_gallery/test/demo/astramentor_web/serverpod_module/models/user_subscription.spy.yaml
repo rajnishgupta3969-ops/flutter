@@ -1,0 +1,18 @@
+class: UserSubscription
+table: astra_user_subscription
+fields:
+  userId: int
+  phone: String?
+  email: String?
+  planId: String
+  status: String
+  trialStartedAt: DateTime
+  trialEndsAt: DateTime
+  nextBillingAt: DateTime?
+  receiverUpiId: String
+  lastUtr: String?
+  amountPaidInr: int
+indexes:
+  sub_user_idx:
+    fields: userId
+    unique: true

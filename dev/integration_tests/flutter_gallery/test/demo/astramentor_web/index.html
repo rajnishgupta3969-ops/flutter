@@ -42,6 +42,10 @@
         <button class="profile-inline-btn" id="open-profile-settings-btn" title="Customize Profile, Time &amp; Backup">
           👤 <span id="user-name-label">Scholar</span> · <span>⚙ Customize</span>
         </button>
+        <button class="profile-inline-btn" id="open-auth-modal-btn" title="Phone/Email OTP Login &amp; Serverpod">
+          <span id="auth-sidebar-label">🔐 Login · Phone / Email OTP</span>
+          <span class="saved-pill" id="auth-sidebar-badge">Guest</span>
+        </button>
       </div>
 
       <nav class="nav-menu" aria-label="Main navigation">
@@ -121,6 +125,9 @@
           <button class="cmd-trigger" id="cmd-palette-btn">
             <span>Quick jump, subjects, mentors...</span>
             <kbd>Ctrl K</kbd>
+          </button>
+          <button class="btn btn-ghost btn-sm" id="topbar-auth-btn" title="Login with Phone / Email OTP or Serverpod">
+            <span id="topbar-auth-label">🔐 Login (1W Free)</span>
           </button>
           <button class="btn btn-ghost btn-sm" id="plan-from-now-topbar-btn" title="Replan remaining day starting from current clock time">
             <span>⏱ Plan From Now</span>
@@ -746,34 +753,55 @@
         <!-- 3 Pricing Tiers -->
         <div class="pricing-grid" id="pricing-tiers-grid"></div>
 
-        <!-- Connect Your Receiving UPI (Merchant / Creator Collection) -->
+        <!-- Locked Official Payment Receiver & Razorpay Gateway -->
         <div class="glass-card upi-connect-card">
           <div class="upi-connect-left">
             <div class="panel-head" style="margin-bottom:6px;">
               <div>
-                <h3>📲 Connect Your Receiving UPI (Payment Receive Setup)</h3>
-                <p class="muted">Apna UPI ID connect karein — ₹99 Pro, ₹249 Creator plans, aur Study Packs ki payments seedha aapke UPI par aayengi (Scan QR ya UPI App Link se)</p>
+                <h3>🔒 Official Payment Receiver (Locked to Owner UPI)</h3>
+                <p class="muted">Saari payments (₹99 Pro, ₹249 Creator Elite, QR &amp; Razorpay) sirf <strong>Rajnish Gupta</strong> ke verified UPI ID <code>rajnishgupta3969-1@okaxis</code> par hi jaayengi.</p>
               </div>
-              <span class="subj-cat" id="merchant-upi-status-pill">Not Connected</span>
+              <span class="subj-cat" id="merchant-upi-status-pill" style="color:var(--success);">● Locked: rajnishgupta3969-1@okaxis</span>
             </div>
 
-            <form id="merchant-upi-form" class="stacked-form">
+            <div class="coach-output" style="margin:6px 0 10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+              <div>
+                <strong>Payee:</strong> Rajnish Gupta<br />
+                <strong>Official UPI ID:</strong> <code style="color:var(--accent-2);font-size:0.92rem;">rajnishgupta3969-1@okaxis</code>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn btn-sm btn-primary" id="copy-owner-upi-btn">📋 Copy UPI ID</button>
+                <button type="button" class="btn btn-sm btn-glow" id="copy-upi-pay-link-btn">🔗 Copy ₹99 UPI Link</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="download-owner-qr-btn">⬇ Download QR</button>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+            <div class="panel-head" style="margin-bottom:6px;">
+              <div>
+                <h4>💳 Connect Razorpay Gateway (Auto-Verify UPI Payments)</h4>
+                <p class="muted" style="font-size:0.78rem;">Apni Razorpay Key ID &amp; Secret daalein — payments automatically verify hokar aapke <code>rajnishgupta3969-1@okaxis</code> linked account par settle hongi.</p>
+              </div>
+              <span class="subj-cat" id="razorpay-status-pill">Keys Needed</span>
+            </div>
+            <form id="razorpay-config-form" class="stacked-form">
               <div class="form-row-2">
                 <label class="field">
-                  <span>Your Receiving UPI ID (GPay / PhonePe / Paytm / BHIM)</span>
-                  <input type="text" id="merchant-upi-id-inp" class="input-field" placeholder="e.g. yourname@okaxis or 98xxxx@ybl" required />
+                  <span>Razorpay Key ID</span>
+                  <input type="text" id="rzp-key-id-inp" class="input-field" placeholder="rzp_test_... or rzp_live_..." />
                 </label>
                 <label class="field">
-                  <span>Payee / Business Name</span>
-                  <input type="text" id="merchant-payee-name-inp" class="input-field" placeholder="e.g. Rajnish / AstraMentor" value="AstraMentor" required />
+                  <span>Razorpay Key Secret (Server-Only)</span>
+                  <input type="password" id="rzp-key-secret-inp" class="input-field" placeholder="Enter Key Secret" />
                 </label>
               </div>
               <div class="btn-group">
-                <button type="submit" class="btn btn-primary">✓ Save &amp; Connect Receiving UPI</button>
-                <button type="button" class="btn btn-ghost hidden" id="disconnect-merchant-upi-btn">Disconnect</button>
-                <button type="button" class="btn btn-glow hidden" id="copy-upi-pay-link-btn">🔗 Copy ₹99 UPI Pay Link</button>
+                <button type="submit" class="btn btn-primary">✓ Save Razorpay Keys</button>
+                <button type="button" class="btn btn-glow" id="rzp-gen-link-btn">⚡ Create Razorpay ₹99 UPI Link</button>
+                <button type="button" class="btn btn-ghost hidden" id="rzp-disconnect-btn">Clear Keys</button>
               </div>
             </form>
+            <div id="rzp-link-preview" class="ai-rationale-box hidden" style="margin-top:8px;"></div>
 
             <div class="divider"></div>
             <div class="panel-head" style="margin-bottom:6px;">
@@ -784,8 +812,10 @@
           </div>
 
           <div class="upi-qr-preview-box" id="merchant-qr-preview-box">
-            <canvas id="merchant-upi-qr-canvas" width="180" height="180"></canvas>
-            <div class="muted" id="merchant-qr-caption" style="font-size:0.78rem;text-align:center;">Connect your UPI ID to generate your live ₹99 / custom receive QR code</div>
+            <div class="qr-white-frame">
+              <canvas id="merchant-upi-qr-canvas" width="240" height="240"></canvas>
+            </div>
+            <div class="muted" id="merchant-qr-caption" style="font-size:0.78rem;text-align:center;">Scan with GPay / PhonePe / Paytm → pays ₹99 to rajnishgupta3969-1@okaxis</div>
             <div class="form-row-2" style="width:100%;margin-top:4px;">
               <input type="number" id="merchant-qr-amt-inp" class="input-field input-compact" value="99" min="1" max="100000" title="QR Amount INR" />
               <button type="button" class="btn btn-sm btn-ghost" id="refresh-merchant-qr-btn">Update QR ₹</button>
@@ -1317,27 +1347,36 @@
       <p class="muted" style="font-size:0.84rem;" id="checkout-plan-desc">Includes 7-day risk-free guarantee. Scan the live UPI QR or pay via UPI app directly to the connected receiving UPI ID.</p>
 
       <div id="checkout-qr-section" class="checkout-qr-box hidden">
-        <canvas id="checkout-upi-qr-canvas" width="175" height="175"></canvas>
+        <div class="qr-white-frame">
+          <canvas id="checkout-upi-qr-canvas" width="220" height="220"></canvas>
+        </div>
         <div class="checkout-qr-info">
-          <span class="subj-cat">Direct NPCI UPI Payment</span>
-          <strong id="checkout-receiver-label">Paying to: —</strong>
+          <span class="subj-cat">🔒 Official UPI QR · Rajnish Gupta</span>
+          <strong id="checkout-receiver-label">Pay ₹99 to: rajnishgupta3969-1@okaxis</strong>
+          <code id="checkout-upi-uri-text" style="font-size:0.7rem;word-break:break-all;color:var(--text-muted);"></code>
           <div class="btn-group" style="margin-top:6px;">
             <a id="checkout-upi-app-link" href="#" class="btn btn-sm btn-primary">📱 Open UPI App</a>
             <button type="button" class="btn btn-sm btn-ghost" id="checkout-copy-upi-btn">📋 Copy UPI ID</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="checkout-download-qr-btn">⬇ Save QR</button>
           </div>
         </div>
+      </div>
+
+      <div class="rzp-checkout-bar" style="margin-top:12px;">
+        <button type="button" class="btn btn-glow full-width" id="checkout-razorpay-btn">⚡ Pay Instantly via Razorpay (UPI / GPay / PhonePe)</button>
+        <div class="muted" id="checkout-rzp-hint" style="font-size:0.74rem;margin-top:5px;text-align:center;"></div>
       </div>
 
       <form id="checkout-form" class="stacked-form">
         <input type="hidden" id="checkout-plan-id" value="pro99" />
         <div class="form-row-2">
           <label class="field">
-            <span>Payer UPI ID (Optional)</span>
-            <input type="text" id="checkout-upi-inp" class="input-field" placeholder="payer@okaxis" />
+            <span>Your UPI ID (Optional)</span>
+            <input type="text" id="checkout-upi-inp" class="input-field" placeholder="yourname@okaxis" />
           </label>
           <label class="field">
-            <span>UPI Ref / UTR Number (After Paying)</span>
-            <input type="text" id="checkout-utr-inp" class="input-field" placeholder="12-digit UTR / Ref No." />
+            <span>12-Digit UTR / UPI Ref No. <strong style="color:var(--accent-3);">*</strong></span>
+            <input type="text" id="checkout-utr-inp" class="input-field" placeholder="Enter UTR after scanning QR" />
           </label>
         </div>
         <label class="inline-check">
@@ -1350,9 +1389,92 @@
     </div>
   </div>
 
+  <!-- MODAL: Phone & Email OTP Login + Serverpod Connector -->
+  <div class="modal-backdrop hidden" id="auth-modal">
+    <div class="modal glass-card modal-lg">
+      <div class="panel-head">
+        <div>
+          <h3>🔐 Login, Phone/Email OTP &amp; Serverpod</h3>
+          <p class="muted" style="font-size:0.8rem;">Sign in with Phone or Email OTP to activate your personal 1-Week Free Trial &amp; ₹99/mo Subscription</p>
+        </div>
+        <button class="icon-btn" data-close-modal="auth-modal">✕</button>
+      </div>
+
+      <div class="filter-pills" id="auth-tab-pills" style="margin:10px 0 14px;">
+        <button type="button" class="pill active" data-auth-tab="phone">📱 Phone Number OTP</button>
+        <button type="button" class="pill" data-auth-tab="email">✉️ Email OTP</button>
+        <button type="button" class="pill" data-auth-tab="serverpod">⚡ Serverpod Connect</button>
+      </div>
+
+      <!-- Signed-in Account Banner -->
+      <div id="auth-account-banner" class="coach-output hidden" style="margin-bottom:12px;">
+        <div class="panel-head" style="margin-bottom:6px;">
+          <strong id="auth-account-title">Signed in</strong>
+          <button type="button" class="btn btn-sm btn-ghost danger-btn" id="auth-logout-btn">Logout</button>
+        </div>
+        <div id="auth-account-meta" class="muted" style="font-size:0.82rem;"></div>
+      </div>
+
+      <!-- Phone / Email OTP Form -->
+      <div id="auth-otp-panel">
+        <form id="auth-request-otp-form" class="stacked-form">
+          <div class="form-row-2">
+            <label class="field">
+              <span>Your Name (Optional)</span>
+              <input type="text" id="auth-name-inp" class="input-field" placeholder="e.g., Rajnish Gupta" />
+            </label>
+            <label class="field">
+              <span id="auth-identifier-label">Phone Number (+91 / 10 digits)</span>
+              <input type="text" id="auth-identifier-inp" class="input-field" placeholder="9876543210 or +919876543210" required />
+            </label>
+          </div>
+          <label class="inline-check hidden" id="auth-link-mode-wrap">
+            <input type="checkbox" id="auth-link-mode-chk" />
+            <span>Link this Phone/Email to my currently signed-in account</span>
+          </label>
+          <button type="submit" class="btn btn-primary full-width" id="auth-send-otp-btn">Send 6-Digit OTP →</button>
+        </form>
+
+        <div id="auth-verify-stage" class="hidden" style="margin-top:14px;">
+          <div id="auth-dev-otp-banner" class="ai-rationale-box hidden" style="margin-bottom:10px;"></div>
+          <form id="auth-verify-otp-form" class="stacked-form">
+            <label class="field">
+              <span>Enter 6-Digit OTP</span>
+              <input type="text" id="auth-otp-inp" class="input-field" maxlength="6" pattern="\d{6}" placeholder="6-digit OTP" required />
+            </label>
+            <button type="submit" class="btn btn-glow full-width">✓ Verify OTP &amp; Start 1-Week Free Trial</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Serverpod Bridge Panel -->
+      <div id="auth-serverpod-panel" class="hidden">
+        <p class="muted" style="font-size:0.82rem;margin-bottom:10px;">
+          Connect a running <strong>Serverpod</strong> backend (endpoints included in <code>astramentor_web/serverpod_module/</code>) to bridge Phone/Email OTP &amp; ₹99 UPI Subscriptions. When Serverpod is offline, local Node Auth keeps everything running.
+        </p>
+        <form id="serverpod-config-form" class="stacked-form">
+          <label class="field">
+            <span>Serverpod Server URL</span>
+            <input type="url" id="serverpod-url-inp" class="input-field" value="http://127.0.0.1:8082" required />
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="serverpod-enabled-chk" />
+            <span>Enable Serverpod Auth &amp; OTP Bridge</span>
+          </label>
+          <div class="form-row-2">
+            <button type="submit" class="btn btn-primary">Save Serverpod Config</button>
+            <button type="button" class="btn btn-glow" id="serverpod-test-btn">⚡ Test Connection</button>
+          </div>
+        </form>
+        <div class="coach-output" id="serverpod-status-box" style="margin-top:10px;font-size:0.82rem;">Status: Ready to configure</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast-container" id="toast-container"></div>
 
+  <script defer src="https://checkout.razorpay.com/v1/checkout.js"></script>
   <script defer src="qrcode.js"></script>
   <script defer src="data.js"></script>
   <script defer src="ai_engine.js"></script>

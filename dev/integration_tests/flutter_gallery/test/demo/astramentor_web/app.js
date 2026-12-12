@@ -4,6 +4,9 @@
 
 (() => {
   const STORAGE_KEY = "astramentor_state_v2";
+  const AUTH_TOKEN_KEY = "astramentor_auth_token";
+  const OWNER_UPI_ID = "rajnishgupta3969-1@okaxis";
+  const OWNER_PAYEE_NAME = "Rajnish Gupta";
   const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -11,6 +14,12 @@
   let state = null;
   let backendOnline = false;
   let serverInfo = null;
+  let authToken = localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  let currentUser = null;
+  let serverpodConfig = { enabled: false, url: "http://127.0.0.1:8082", lastTestOk: false, lastTestMsg: "" };
+  let razorpayConfig = { keyId: "", configured: false, mode: "unconfigured", settlementUpi: "rajnishgupta3969-1@okaxis" };
+  let authChannel = "phone";
+  let pendingOtpIdentifier = "";
 
   let timerInterval = null;
   let timerTotalSec = 25 * 60;
@@ -145,10 +154,17 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        const mergedBilling = { ...fb.billing, ...(parsed.billing || {}) };
+        mergedBilling.merchantUpi = {
+          upiId: OWNER_UPI_ID,
+          payeeName: OWNER_PAYEE_NAME,
+          connected: true,
+          locked: true
+        };
         return {
           ...fb,
           ...parsed,
-          billing: { ...fb.billing, ...(parsed.billing || {}) },
+          billing: mergedBilling,
           earning: { ...fb.earning, ...(parsed.earning || {}) }
         };
       }
@@ -170,6 +186,7 @@
 
   async function api(method, path, body = null) {
     const headers = { "Content-Type": "application/json" };
+    if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
     const gemKey = window.ASTRA_AI.getApiKey();
     if (gemKey) headers["x-gemini-key"] = gemKey;
 
@@ -183,7 +200,7 @@
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || `HTTP ${res.status}`);
     }
-    updateBackendBadge(true, "Server Synced");
+    updateBackendBadge(true, currentUser ? `Synced (${currentUser.name})` : "Server Synced");
     saveLocalCache();
     return data;
   }
@@ -1929,50 +1946,50 @@
     showToast("1-Week Free Trial activated! All Pro features unlocked.");
   }
 
-  function buildClientUpiUri({ upiId, payeeName, amountINR, note }) {
-    const params = new URLSearchParams({
-      pa: String(upiId || "").trim(),
-      pn: String(payeeName || "AstraMentor").trim().slice(0, 40),
-      cu: "INR"
-    });
-    if (Number(amountINR) > 0) params.set("am", Number(amountINR).toFixed(2));
-    if (note) params.set("tn", String(note).slice(0, 60));
-    return `upi://pay?${params.toString()}`;
+  function buildClientUpiUri({ amountINR, note }) {
+    const parts = [
+      `pa=${OWNER_UPI_ID}`,
+      `pn=${encodeURIComponent(OWNER_PAYEE_NAME)}`,
+      `cu=INR`
+    ];
+    if (Number(amountINR) > 0) parts.push(`am=${Number(amountINR).toFixed(2)}`);
+    if (note) parts.push(`tn=${encodeURIComponent(String(note).trim().slice(0, 50))}`);
+    return `upi://pay?${parts.join("&")}`;
+  }
+
+  function downloadCanvasPng(canvas, filename) {
+    if (!canvas) return;
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = filename;
+    a.click();
   }
 
   function renderMerchantUpiPanel() {
-    const m = state.billing?.merchantUpi || {};
-    const connected = Boolean(m.connected && m.upiId);
-    $("#merchant-upi-id-inp").value = m.upiId || "";
-    $("#merchant-payee-name-inp").value = m.payeeName || "AstraMentor";
-    $("#merchant-upi-status-pill").textContent = connected ? `● Connected: ${m.upiId}` : "Not Connected";
-    $("#merchant-upi-status-pill").style.color = connected ? "var(--success)" : "";
-    $("#disconnect-merchant-upi-btn").classList.toggle("hidden", !connected);
-    $("#copy-upi-pay-link-btn").classList.toggle("hidden", !connected);
+    $("#merchant-upi-status-pill").textContent = `● Locked: ${OWNER_UPI_ID}`;
+    $("#merchant-upi-status-pill").style.color = "var(--success)";
+
+    if ($("#razorpay-status-pill")) {
+      const rzp = razorpayConfig || {};
+      $("#razorpay-status-pill").textContent = rzp.configured
+        ? `● Razorpay ${rzp.mode === "live" ? "LIVE" : "TEST"} Ready`
+        : "Keys Needed (Direct UPI Active)";
+      $("#razorpay-status-pill").style.color = rzp.configured ? "var(--success)" : "";
+      if ($("#rzp-key-id-inp") && !$("#rzp-key-id-inp").value && rzp.keyId) {
+        $("#rzp-key-id-inp").value = rzp.keyId;
+      }
+      $("#rzp-disconnect-btn")?.classList.toggle("hidden", !rzp.configured);
+    }
 
     const qrCanvas = $("#merchant-upi-qr-canvas");
     const amt = Number($("#merchant-qr-amt-inp").value) || 99;
-    if (connected && window.ASTRA_QR) {
+    if (qrCanvas && window.ASTRA_QR) {
       const uri = buildClientUpiUri({
-        upiId: m.upiId,
-        payeeName: m.payeeName || "AstraMentor",
         amountINR: amt,
-        note: `AstraMentor Payment ₹${amt}`
+        note: `AstraMentor ₹${amt}`
       });
-      window.ASTRA_QR.renderToCanvas(qrCanvas, uri, 180);
-      $("#merchant-qr-caption").textContent = `Scan to pay ₹${amt} directly to ${m.upiId}`;
-    } else if (qrCanvas) {
-      const ctx = qrCanvas.getContext("2d");
-      qrCanvas.width = 180;
-      qrCanvas.height = 180;
-      ctx.fillStyle = "#f4f6ff";
-      ctx.fillRect(0, 0, 180, 180);
-      ctx.fillStyle = "#6f7a9c";
-      ctx.font = "12px Plus Jakarta Sans, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("Enter UPI ID", 90, 84);
-      ctx.fillText("to preview QR", 90, 102);
-      $("#merchant-qr-caption").textContent = "Connect your UPI ID to generate your live ₹99 / custom receive QR code";
+      window.ASTRA_QR.renderToCanvas(qrCanvas, uri, 240);
+      $("#merchant-qr-caption").textContent = `Scan with GPay / PhonePe / Paytm → pays ₹${amt} to ${OWNER_UPI_ID}`;
     }
 
     const recList = $("#received-upi-list");
@@ -1982,18 +1999,17 @@
           .map(
             (r) => `
           <div class="ledger-row">
-            <span>${escapeHtml(r.purpose)} · <small class="muted">UTR: ${escapeHtml(r.utr)} → ${escapeHtml(r.receiverUpi)}</small></span>
+            <span>${escapeHtml(r.purpose)} · <small class="muted">UTR/Ref: ${escapeHtml(r.utr)} → ${OWNER_UPI_ID}</small></span>
             <span class="ledger-credit">+₹${r.amountINR}</span>
           </div>`
           )
           .join("")
-      : `<p class="muted" style="font-size:0.78rem;">No UPI payments logged yet. Connect your UPI ID to start receiving.</p>`;
+      : `<p class="muted" style="font-size:0.78rem;">No UPI payments logged yet. Scan QR or pay via Razorpay to test.</p>`;
   }
 
   function openCheckoutModal(planId) {
     const plan = window.ASTRA_DATA.subscriptionPlans.find((p) => p.id === planId) || window.ASTRA_DATA.subscriptionPlans[1];
     const wallet = state.earning?.walletBalanceINR || 0;
-    const m = state.billing?.merchantUpi || {};
     $("#checkout-plan-id").value = plan.id;
     $("#checkout-modal-title").textContent = `Activate ${plan.name} (₹${plan.priceINR}/mo)`;
     $("#checkout-upi-inp").value = state.billing?.upiId || "";
@@ -2007,26 +2023,36 @@
       $("#checkout-summary-box").innerHTML = `Plan Fee: <strong>₹${plan.priceINR}</strong> · Cashback Applied: <strong>-₹${discount}</strong> · Net Payable: <strong style="color:var(--success);">₹${net}/month</strong>`;
 
       const qrBox = $("#checkout-qr-section");
-      if (net > 0 && m.connected && m.upiId && window.ASTRA_QR) {
+      if (net > 0 && window.ASTRA_QR) {
         const uri = buildClientUpiUri({
-          upiId: m.upiId,
-          payeeName: m.payeeName || "AstraMentor",
           amountINR: net,
-          note: `${plan.name} (₹${net})`
+          note: `${plan.name}`
         });
-        window.ASTRA_QR.renderToCanvas($("#checkout-upi-qr-canvas"), uri, 175);
-        $("#checkout-receiver-label").textContent = `Paying ₹${net} directly to: ${m.upiId} (${m.payeeName || "AstraMentor"})`;
+        window.ASTRA_QR.renderToCanvas($("#checkout-upi-qr-canvas"), uri, 220);
+        $("#checkout-receiver-label").textContent = `Pay ₹${net} to: ${OWNER_UPI_ID} (${OWNER_PAYEE_NAME})`;
+        if ($("#checkout-upi-uri-text")) $("#checkout-upi-uri-text").textContent = uri;
         $("#checkout-upi-app-link").href = uri;
         qrBox.classList.remove("hidden");
+        $("#checkout-utr-inp").required = true;
       } else {
         qrBox.classList.add("hidden");
+        $("#checkout-utr-inp").required = false;
+      }
+
+      if ($("#checkout-rzp-hint")) {
+        $("#checkout-rzp-hint").textContent = razorpayConfig?.configured
+          ? `Razorpay ${razorpayConfig.mode.toUpperCase()} active (${razorpayConfig.keyId}) → settles to ${OWNER_UPI_ID}`
+          : "Razorpay keys not configured yet — scan the official UPI QR above & enter your 12-digit UTR below.";
       }
     };
     $("#checkout-use-cashback").onchange = updateSummary;
     $("#checkout-copy-upi-btn").onclick = () => {
-      if (!m.upiId) return;
-      navigator.clipboard?.writeText(m.upiId).catch(() => {});
-      showToast(`Copied UPI ID: ${m.upiId}`);
+      navigator.clipboard?.writeText(OWNER_UPI_ID).catch(() => {});
+      showToast(`Copied Official UPI ID: ${OWNER_UPI_ID}`);
+    };
+    $("#checkout-download-qr-btn").onclick = () => {
+      downloadCanvasPng($("#checkout-upi-qr-canvas"), `astramentor-upi-${plan.id}.png`);
+      showToast("QR PNG downloaded!");
     };
     updateSummary();
     $("#checkout-modal").classList.remove("hidden");
@@ -3010,10 +3036,22 @@
       const upiId = $("#checkout-upi-inp").value.trim();
       const utr = $("#checkout-utr-inp").value.trim();
       const applyWalletCashback = $("#checkout-use-cashback").checked;
+      const plan = window.ASTRA_DATA.subscriptionPlans.find((p) => p.id === planId) || { priceINR: 99 };
+      const wallet = state.earning?.walletBalanceINR || 0;
+      const net = Math.max(0, plan.priceINR - (applyWalletCashback ? Math.min(plan.priceINR, wallet) : 0));
+
+      if (net > 0 && !/^[a-zA-Z0-9]{8,24}$/.test(utr)) {
+        return showToast(`Please pay ₹${net} to ${OWNER_UPI_ID} and enter your valid 12-digit UTR number.`);
+      }
+
       if (backendOnline) {
-        const res = await api("POST", "/api/billing/subscribe", { planId, upiId, utr, applyWalletCashback });
-        state.billing = res.billing;
-        state.earning = res.earning;
+        try {
+          const res = await api("POST", "/api/billing/subscribe", { planId, upiId, utr, applyWalletCashback });
+          state.billing = res.billing;
+          state.earning = res.earning;
+        } catch (err) {
+          return showToast(err.message);
+        }
       } else {
         state.billing.planId = planId;
         state.billing.status = "active";
@@ -3026,65 +3064,136 @@
       showToast(`Activated ${planId === "creator249" ? "Creator Elite" : "Astra Pro ₹99/mo"}!`);
     });
 
-    // Receiving UPI Connect Events
-    $("#merchant-upi-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const upiId = $("#merchant-upi-id-inp").value.trim();
-      const payeeName = $("#merchant-payee-name-inp").value.trim() || "AstraMentor";
-      if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(upiId)) {
-        return showToast("Enter a valid UPI ID (e.g. name@okaxis or 98xxxx@ybl)");
-      }
-      if (backendOnline) {
-        try {
-          const res = await api("PUT", "/api/billing/merchant-upi", { upiId, payeeName });
-          state.billing = res.billing;
-        } catch (err) {
-          return showToast(err.message);
-        }
-      } else {
-        state.billing.merchantUpi = { upiId, payeeName, connected: true, updatedAt: new Date().toISOString() };
-      }
-      saveLocalCache();
-      renderMerchantUpiPanel();
-      showToast(`Receiving UPI connected: ${upiId}!`);
+    // Locked Owner UPI Actions
+    $("#copy-owner-upi-btn").addEventListener("click", () => {
+      navigator.clipboard?.writeText(OWNER_UPI_ID).catch(() => {});
+      showToast(`Copied Official UPI: ${OWNER_UPI_ID}`);
     });
-
-    $("#disconnect-merchant-upi-btn").addEventListener("click", async () => {
-      if (backendOnline) {
-        const res = await api("DELETE", "/api/billing/merchant-upi");
-        state.billing = res.billing;
-      } else {
-        state.billing.merchantUpi = { upiId: "", payeeName: "AstraMentor", connected: false, updatedAt: null };
-      }
-      saveLocalCache();
-      renderMerchantUpiPanel();
-      showToast("Receiving UPI disconnected.");
+    $("#download-owner-qr-btn").addEventListener("click", () => {
+      const amt = Number($("#merchant-qr-amt-inp").value) || 99;
+      downloadCanvasPng($("#merchant-upi-qr-canvas"), `rajnish-upi-${amt}.png`);
+      showToast("QR PNG downloaded!");
     });
-
     $("#refresh-merchant-qr-btn").addEventListener("click", renderMerchantUpiPanel);
     $("#copy-upi-pay-link-btn").addEventListener("click", () => {
-      const m = state.billing?.merchantUpi;
-      if (!m?.upiId) return;
       const amt = Number($("#merchant-qr-amt-inp").value) || 99;
-      const uri = buildClientUpiUri({ upiId: m.upiId, payeeName: m.payeeName, amountINR: amt, note: `AstraMentor ₹${amt}` });
+      const uri = buildClientUpiUri({ amountINR: amt, note: `AstraMentor ₹${amt}` });
       navigator.clipboard?.writeText(uri).catch(() => {});
       showToast("Copied NPCI UPI Payment Link!");
     });
 
     $("#record-manual-upi-btn").addEventListener("click", async () => {
-      if (!state.billing?.merchantUpi?.connected) return showToast("Connect your receiving UPI ID first.");
       const amt = Number(prompt("Amount received (₹):", "99")) || 99;
-      const utr = prompt("Enter 12-digit UTR / UPI Ref No.:", "432198765432");
-      if (!utr || !utr.trim()) return;
+      const utr = prompt("Enter 12-digit UTR / UPI Ref No.:", "");
+      if (!utr || !/^[a-zA-Z0-9]{8,24}$/.test(utr.trim())) {
+        return showToast("Enter a valid 8-24 char UTR / Ref number.");
+      }
       if (backendOnline) {
-        const res = await api("POST", "/api/billing/record-payment", { amountINR: amt, utr: utr.trim(), purpose: "Direct UPI Payment" });
-        state.billing = res.billing;
+        try {
+          const res = await api("POST", "/api/billing/record-payment", { amountINR: amt, utr: utr.trim(), purpose: "Direct UPI Payment" });
+          state.billing = res.billing;
+        } catch (err) {
+          return showToast(err.message);
+        }
       } else {
-        state.billing.receivedPayments.unshift({ id: "pay_" + Date.now(), amountINR: amt, utr: utr.trim(), receiverUpi: state.billing.merchantUpi.upiId, purpose: "Direct UPI Payment" });
+        state.billing.receivedPayments.unshift({ id: "pay_" + Date.now(), amountINR: amt, utr: utr.trim(), receiverUpi: OWNER_UPI_ID, purpose: "Direct UPI Payment" });
       }
       saveLocalCache();
       renderMerchantUpiPanel();
       showToast(`Logged ₹${amt} UPI receipt (UTR ${utr.trim()})!`);
+    });
+
+    // Razorpay Setup & Checkout (settlement locked to OWNER_UPI_ID)
+    $("#razorpay-config-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const keyId = $("#rzp-key-id-inp").value.trim();
+      const keySecret = $("#rzp-key-secret-inp").value.trim();
+      try {
+        const res = await api("PUT", "/api/razorpay/config", { keyId, keySecret });
+        razorpayConfig = res.razorpay;
+        $("#rzp-key-secret-inp").value = "";
+        renderMerchantUpiPanel();
+        showToast(`Razorpay (${razorpayConfig.mode}) connected to ${OWNER_UPI_ID}!`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("#rzp-disconnect-btn").addEventListener("click", async () => {
+      try {
+        const res = await api("DELETE", "/api/razorpay/config");
+        razorpayConfig = res.razorpay;
+        $("#rzp-key-id-inp").value = "";
+        $("#rzp-key-secret-inp").value = "";
+        renderMerchantUpiPanel();
+        showToast("Razorpay keys cleared.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("#rzp-gen-link-btn").addEventListener("click", async () => {
+      const amt = Number($("#merchant-qr-amt-inp").value) || 99;
+      try {
+        const res = await api("POST", "/api/razorpay/create-payment-link", {
+          amountINR: amt,
+          description: `AstraMentor Subscription ₹${amt}`
+        });
+        const box = $("#rzp-link-preview");
+        box.classList.remove("hidden");
+        box.innerHTML = `<strong>Razorpay UPI Link:</strong> <a href="${escapeHtml(res.shortUrl)}" target="_blank" rel="noopener">${escapeHtml(res.shortUrl)}</a>`;
+        navigator.clipboard?.writeText(res.shortUrl).catch(() => {});
+        showToast("Razorpay UPI Payment Link created & copied!");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("#checkout-razorpay-btn").addEventListener("click", async () => {
+      const planId = $("#checkout-plan-id").value;
+      const applyWalletCashback = $("#checkout-use-cashback").checked;
+      try {
+        const orderData = await api("POST", "/api/razorpay/create-order", { planId, applyWalletCashback });
+        if (typeof window.Razorpay !== "function") {
+          return showToast("Razorpay Checkout script not loaded (check internet). Use Direct UPI QR above.");
+        }
+        const options = {
+          key: orderData.keyId,
+          amount: orderData.order.amount,
+          currency: "INR",
+          name: "AstraMentor AI",
+          description: `${orderData.planName} (₹${orderData.amountINR})`,
+          order_id: orderData.order.id,
+          prefill: orderData.prefill,
+          notes: { settlement_upi: orderData.settlementUpi },
+          theme: { color: "#8b5cf6" },
+          handler: async (response) => {
+            try {
+              const verified = await api("POST", "/api/razorpay/verify-payment", {
+                ...response,
+                planId,
+                applyWalletCashback
+              });
+              state.billing = verified.billing;
+              state.earning = verified.earning;
+              saveLocalCache();
+              $("#checkout-modal").classList.add("hidden");
+              renderEarningLab();
+              launchConfetti();
+              showToast(`Razorpay Verified! ${orderData.planName} Activated.`);
+            } catch (err) {
+              showToast(err.message || "Payment signature verification failed");
+            }
+          }
+        };
+        const rzp = new window.Razorpay(options);
+        rzp.on("payment.failed", (resp) => {
+          showToast(resp?.error?.description || "Razorpay payment failed");
+        });
+        rzp.open();
+      } catch (err) {
+        showToast(err.message);
+      }
     });
 
     $("#withdraw-wallet-btn").addEventListener("click", async () => {
@@ -3219,6 +3328,120 @@
       showToast("Published to Creator Marketplace!");
     });
 
+    // Phone & Email OTP Auth + Serverpod Connector
+    $("#open-auth-modal-btn").addEventListener("click", () => openAuthModal("phone"));
+    $("#topbar-auth-btn").addEventListener("click", () => openAuthModal("phone"));
+
+    $$("#auth-tab-pills .pill").forEach((p) => {
+      p.addEventListener("click", () => switchAuthTab(p.dataset.authTab));
+    });
+
+    $("#auth-request-otp-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const identifier = $("#auth-identifier-inp").value.trim();
+      const name = $("#auth-name-inp").value.trim();
+      if (!identifier) return;
+      try {
+        const res = await api("POST", "/api/auth/request-otp", { channel: authChannel, identifier, name });
+        pendingOtpIdentifier = res.identifier;
+        $("#auth-verify-stage").classList.remove("hidden");
+        const devBanner = $("#auth-dev-otp-banner");
+        if (res.devOtp) {
+          devBanner.classList.remove("hidden");
+          devBanner.innerHTML = `<strong>✦ OTP Sent (${res.channel.toUpperCase()}):</strong> Dev OTP for <code>${escapeHtml(res.identifier)}</code> is <strong style="font-size:1.1rem;color:var(--accent-2);">${res.devOtp}</strong> (valid 5 min)`;
+          $("#auth-otp-inp").value = res.devOtp;
+        } else {
+          devBanner.classList.remove("hidden");
+          devBanner.innerHTML = `OTP dispatched via <strong>${escapeHtml(res.deliveryMode)}</strong> to <code>${escapeHtml(res.identifier)}</code>.`;
+        }
+        showToast(`6-digit OTP sent to ${res.identifier}`);
+      } catch (err) {
+        showToast(err.message || "Failed to send OTP");
+      }
+    });
+
+    $("#auth-verify-otp-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const otp = $("#auth-otp-inp").value.trim();
+      const name = $("#auth-name-inp").value.trim();
+      const linkToCurrentUser = $("#auth-link-mode-chk").checked && Boolean(currentUser);
+      const identifier = pendingOtpIdentifier || $("#auth-identifier-inp").value.trim();
+      try {
+        const res = await api("POST", "/api/auth/verify-otp", {
+          channel: authChannel,
+          identifier,
+          otp,
+          name,
+          linkToCurrentUser
+        });
+        authToken = res.token;
+        localStorage.setItem(AUTH_TOKEN_KEY, authToken);
+        currentUser = res.user;
+        if (res.state) state = res.state;
+        saveLocalCache();
+        $("#auth-verify-stage").classList.add("hidden");
+        $("#auth-modal").classList.add("hidden");
+        renderAll();
+        if (res.isNewUser) launchConfetti();
+        showToast(
+          res.linked
+            ? `Linked ${authChannel} to your account!`
+            : res.isNewUser
+              ? `Welcome ${currentUser.name}! 1-Week Free Trial activated.`
+              : `Welcome back, ${currentUser.name}!`
+        );
+      } catch (err) {
+        showToast(err.message || "OTP verification failed");
+      }
+    });
+
+    $("#auth-logout-btn").addEventListener("click", async () => {
+      try {
+        await api("POST", "/api/auth/logout");
+      } catch {}
+      authToken = "";
+      currentUser = null;
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      // Reload guest state from server
+      try {
+        const r = await fetch("/api/state");
+        if (r.ok) {
+          const p = await r.json();
+          if (p.state) state = p.state;
+        }
+      } catch {}
+      saveLocalCache();
+      renderAll();
+      renderAuthUI();
+      showToast("Logged out. Switched to Guest workspace.");
+    });
+
+    $("#serverpod-config-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = $("#serverpod-url-inp").value.trim();
+      const enabled = $("#serverpod-enabled-chk").checked;
+      try {
+        const res = await api("PUT", "/api/auth/serverpod-config", { url, enabled });
+        serverpodConfig = res.serverpod;
+        renderAuthUI();
+        showToast("Serverpod bridge settings saved!");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("#serverpod-test-btn").addEventListener("click", async () => {
+      const url = $("#serverpod-url-inp").value.trim();
+      try {
+        const res = await api("POST", "/api/auth/serverpod-test", { url });
+        serverpodConfig = res.serverpod;
+        renderAuthUI();
+        showToast(res.reachable ? "Serverpod connected!" : "Serverpod offline — using Local Auth.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
     document.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -3247,9 +3470,59 @@
     setInterval(() => renderNowCard(), 30000);
   }
 
+  function switchAuthTab(tab) {
+    authChannel = tab === "email" ? "email" : tab === "serverpod" ? "serverpod" : "phone";
+    $$("#auth-tab-pills .pill").forEach((p) => p.classList.toggle("active", p.dataset.authTab === tab));
+    const isServerpod = tab === "serverpod";
+    $("#auth-otp-panel").classList.toggle("hidden", isServerpod);
+    $("#auth-serverpod-panel").classList.toggle("hidden", !isServerpod);
+    $("#auth-verify-stage").classList.add("hidden");
+    if (!isServerpod) {
+      $("#auth-identifier-label").textContent = tab === "email" ? "Email Address" : "Phone Number (+91 / 10 digits)";
+      $("#auth-identifier-inp").type = tab === "email" ? "email" : "tel";
+      $("#auth-identifier-inp").placeholder = tab === "email" ? "you@example.com" : "9876543210 or +919876543210";
+      $("#auth-identifier-inp").value = "";
+    }
+  }
+
+  function renderAuthUI() {
+    if (currentUser) {
+      const contact = currentUser.phone || currentUser.email || currentUser.name;
+      $("#auth-sidebar-label").textContent = `✓ ${contact}`;
+      $("#auth-sidebar-badge").textContent = "Verified";
+      $("#topbar-auth-label").textContent = `👤 ${currentUser.name}`;
+      $("#auth-account-banner")?.classList.remove("hidden");
+      $("#auth-link-mode-wrap")?.classList.remove("hidden");
+      if ($("#auth-account-title")) $("#auth-account-title").textContent = `Signed in as ${currentUser.name}`;
+      if ($("#auth-account-meta")) {
+        $("#auth-account-meta").textContent = `Phone: ${currentUser.phone || "Not linked"} · Email: ${currentUser.email || "Not linked"}`;
+      }
+    } else {
+      $("#auth-sidebar-label").textContent = "🔐 Login · Phone / Email OTP";
+      $("#auth-sidebar-badge").textContent = "Guest";
+      $("#topbar-auth-label").textContent = "🔐 Login (1W Free)";
+      $("#auth-account-banner")?.classList.add("hidden");
+      $("#auth-link-mode-wrap")?.classList.add("hidden");
+    }
+
+    if ($("#serverpod-url-inp")) $("#serverpod-url-inp").value = serverpodConfig?.url || "http://127.0.0.1:8082";
+    if ($("#serverpod-enabled-chk")) $("#serverpod-enabled-chk").checked = Boolean(serverpodConfig?.enabled);
+    if ($("#serverpod-status-box")) {
+      const sp = serverpodConfig || {};
+      $("#serverpod-status-box").innerHTML = `<strong>Bridge:</strong> ${sp.enabled ? "Enabled" : "Standby (Local Auth Active)"} · ${escapeHtml(sp.lastTestMsg || "Ready")}`;
+    }
+  }
+
+  function openAuthModal(tab = "phone") {
+    switchAuthTab(tab);
+    renderAuthUI();
+    $("#auth-modal").classList.remove("hidden");
+  }
+
   function renderAll() {
     applyTheme(state.profile.theme || "nebula", false);
     renderUserLevel();
+    renderAuthUI();
     renderSubjectSelects();
     renderOverview();
     renderSubjects();
@@ -3267,14 +3540,30 @@
   async function init() {
     state = loadLocalCache();
     try {
-      const healthRes = await fetch("/api/health");
+      const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+      const healthRes = await fetch("/api/health", { headers });
       if (healthRes.ok) {
         serverInfo = await healthRes.json();
-        const stateRes = await fetch("/api/state");
+        const meRes = await fetch("/api/auth/me", { headers });
+        if (meRes.ok) {
+          const me = await meRes.json();
+          if (me.authenticated && me.user) currentUser = me.user;
+          else if (authToken) {
+            authToken = "";
+            localStorage.removeItem(AUTH_TOKEN_KEY);
+          }
+          if (me.serverpod) serverpodConfig = me.serverpod;
+        }
+        const rzpRes = await fetch("/api/razorpay/config", { headers });
+        if (rzpRes.ok) {
+          const rzpJson = await rzpRes.json();
+          if (rzpJson.razorpay) razorpayConfig = rzpJson.razorpay;
+        }
+        const stateRes = await fetch("/api/state", { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
         if (stateRes.ok) {
           const payload = await stateRes.json();
           if (payload.state) state = payload.state;
-          updateBackendBadge(true, "Server Synced");
+          updateBackendBadge(true, currentUser ? `Synced (${currentUser.name})` : "Server Synced");
           saveLocalCache();
         }
       } else {

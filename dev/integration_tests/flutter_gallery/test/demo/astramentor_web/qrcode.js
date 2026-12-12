@@ -358,20 +358,21 @@
     return bestMat;
   }
 
-  function renderToCanvas(canvas, text, pxSize = 210) {
+  function renderToCanvas(canvas, text, pxSize = 220) {
     const mat = generateMatrix(text);
     const n = mat.length;
-    const quiet = 3;
+    const quiet = 4;
     const total = n + quiet * 2;
-    const scale = Math.max(2, Math.floor(pxSize / total));
+    const scale = Math.max(3, Math.floor(pxSize / total));
     const dim = total * scale;
 
     canvas.width = dim;
     canvas.height = dim;
+    if (canvas.style) canvas.style.imageRendering = "pixelated";
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, dim, dim);
-    ctx.fillStyle = "#090d16";
+    ctx.fillStyle = "#000000";
 
     for (let r = 0; r < n; r++) {
       for (let c = 0; c < n; c++) {

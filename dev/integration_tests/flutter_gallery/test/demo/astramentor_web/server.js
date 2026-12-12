@@ -6,6 +6,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { URL } = require("node:url");
 
 const ASTRA_DATA = require("./data.js");
@@ -13,9 +14,13 @@ const ASTRA_AI = require("./ai_engine.js");
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || "127.0.0.1";
+const OWNER_UPI_ID = "rajnishgupta3969-1@okaxis";
+const OWNER_PAYEE_NAME = "Rajnish Gupta";
 const ROOT_DIR = __dirname;
 const DB_DIR = path.join(ROOT_DIR, "db");
+const USERS_DB_DIR = path.join(DB_DIR, "users");
 const DB_PATH = path.join(DB_DIR, "astramentor.json");
+const AUTH_DB_PATH = path.join(DB_DIR, "auth.json");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -126,29 +131,151 @@ function ensureDbDir() {
   if (!fs.existsSync(DB_DIR)) {
     fs.mkdirSync(DB_DIR, { recursive: true });
   }
+  if (!fs.existsSync(USERS_DB_DIR)) {
+    fs.mkdirSync(USERS_DB_DIR, { recursive: true });
+  }
 }
 
-function writeDb(state) {
+function getDbPathForUser(userId) {
+  if (!userId) return DB_PATH;
+  const safeId = String(userId).replace(/[^a-zA-Z0-9_-]/g, "");
+  return safeId ? path.join(USERS_DB_DIR, `${safeId}.json`) : DB_PATH;
+}
+
+function readAuthDb() {
+  ensureDbDir();
+  if (!fs.existsSync(AUTH_DB_PATH)) {
+    const init = {
+      secret: crypto.randomBytes(32).toString("hex"),
+      users: {},
+      otps: {},
+      serverpod: {
+        enabled: false,
+        url: "http://127.0.0.1:8082",
+        apiKey: "",
+        lastTestAt: null,
+        lastTestOk: false,
+        lastTestMsg: "Not tested yet"
+      },
+      razorpay: {
+        keyId: process.env.RAZORPAY_KEY_ID || "",
+        keySecret: process.env.RAZORPAY_KEY_SECRET || "",
+        webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || "",
+        settlementUpi: "rajnishgupta3969-1@okaxis",
+        updatedAt: null
+      }
+    };
+    fs.writeFileSync(AUTH_DB_PATH, JSON.stringify(init, null, 2), "utf8");
+    return init;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(AUTH_DB_PATH, "utf8"));
+    return {
+      secret: parsed.secret || crypto.randomBytes(32).toString("hex"),
+      users: parsed.users || {},
+      otps: parsed.otps || {},
+      serverpod: {
+        enabled: false,
+        url: "http://127.0.0.1:8082",
+        apiKey: "",
+        lastTestAt: null,
+        lastTestOk: false,
+        lastTestMsg: "Not tested yet",
+        ...(parsed.serverpod || {})
+      },
+      razorpay: {
+        keyId: process.env.RAZORPAY_KEY_ID || "",
+        keySecret: process.env.RAZORPAY_KEY_SECRET || "",
+        webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || "",
+        settlementUpi: "rajnishgupta3969-1@okaxis",
+        updatedAt: null,
+        ...(parsed.razorpay || {})
+      }
+    };
+  } catch {
+    return {
+      secret: crypto.randomBytes(32).toString("hex"),
+      users: {},
+      otps: {},
+      serverpod: { enabled: false, url: "http://127.0.0.1:8082", apiKey: "", lastTestAt: null, lastTestOk: false, lastTestMsg: "" }
+    };
+  }
+}
+
+function writeAuthDb(authDb) {
+  ensureDbDir();
+  const tmp = AUTH_DB_PATH + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(authDb, null, 2), "utf8");
+  fs.renameSync(tmp, AUTH_DB_PATH);
+}
+
+function signToken(userId, secret) {
+  const payload = Buffer.from(JSON.stringify({ uid: userId, iat: Date.now() })).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(token, secret) {
+  if (!token || !token.includes(".")) return null;
+  const [payload, sig] = token.split(".");
+  const expected = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  if (sig.length !== expected.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return data.uid || null;
+  } catch {
+    return null;
+  }
+}
+
+function getRequestUser(req) {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!token) return null;
+  const authDb = readAuthDb();
+  const uid = verifyToken(token, authDb.secret);
+  if (!uid || !authDb.users[uid]) return null;
+  return authDb.users[uid];
+}
+
+function normalizeIdentifier(channel, raw) {
+  const s = String(raw || "").trim();
+  if (channel === "email") return s.toLowerCase();
+  const digits = s.replace(/[^\d+]/g, "");
+  if (/^\d{10}$/.test(digits)) return "+91" + digits;
+  if (/^91\d{10}$/.test(digits)) return "+" + digits;
+  if (/^\+\d{10,15}$/.test(digits)) return digits;
+  return "";
+}
+
+function writeDbForUser(state, userId = null) {
   ensureDbDir();
   state.updatedAt = new Date().toISOString();
-  const tmpPath = DB_PATH + ".tmp";
+  const targetPath = getDbPathForUser(userId);
+  const tmpPath = targetPath + ".tmp";
   fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf8");
-  fs.renameSync(tmpPath, DB_PATH);
+  fs.renameSync(tmpPath, targetPath);
 }
 
-function readDb() {
+function readDbForUser(userId = null, userMeta = null) {
   ensureDbDir();
-  if (!fs.existsSync(DB_PATH)) {
+  const targetPath = getDbPathForUser(userId);
+  if (!fs.existsSync(targetPath)) {
     const fresh = buildDefaultState();
-    writeDb(fresh);
+    if (userMeta) {
+      if (userMeta.name) fresh.profile.name = userMeta.name;
+      if (userMeta.phone) fresh.profile.phone = userMeta.phone;
+      if (userMeta.email) fresh.profile.email = userMeta.email;
+    }
+    writeDbForUser(fresh, userId);
     return fresh;
   }
   try {
-    const raw = fs.readFileSync(DB_PATH, "utf8");
+    const raw = fs.readFileSync(targetPath, "utf8");
     const parsed = JSON.parse(raw);
     const defaults = buildDefaultState();
-    // Shallow + nested safety merge so older backups don't crash
-    return {
+    const merged = {
       ...defaults,
       ...parsed,
       profile: { ...defaults.profile, ...(parsed.profile || {}) },
@@ -161,9 +288,17 @@ function readDb() {
       billing: { ...defaults.billing, ...(parsed.billing || {}) },
       earning: { ...defaults.earning, ...(parsed.earning || {}) }
     };
+    merged.billing.merchantUpi = {
+      upiId: OWNER_UPI_ID,
+      payeeName: OWNER_PAYEE_NAME,
+      connected: true,
+      locked: true,
+      updatedAt: merged.billing.merchantUpi?.updatedAt || new Date().toISOString()
+    };
+    return merged;
   } catch {
     const fresh = buildDefaultState();
-    writeDb(fresh);
+    writeDbForUser(fresh, userId);
     return fresh;
   }
 }
@@ -175,7 +310,7 @@ function sendJson(res, statusCode, payload) {
     "Cache-Control": "no-store",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, x-gemini-key"
+    "Access-Control-Allow-Headers": "Content-Type, x-gemini-key, Authorization"
   });
   res.end(body);
 }
@@ -194,6 +329,7 @@ function readBody(req) {
       data += chunk;
     });
     req.on("end", () => {
+      req.rawBody = data;
       if (!data.trim()) return resolve({});
       try {
         resolve(JSON.parse(data));
@@ -243,15 +379,215 @@ async function handleApi(req, res, urlObj) {
     }
   }
 
+  const reqUser = getRequestUser(req);
+  const activeUid = reqUser?.id || null;
+  const readDb = () => readDbForUser(activeUid, reqUser);
+  const writeDb = (st) => writeDbForUser(st, activeUid);
+
   // Health
   if (method === "GET" && pathname === "/api/health") {
+    const authDb = readAuthDb();
     return sendJson(res, 200, {
       ok: true,
       serverTime: new Date().toISOString(),
-      version: "2.0.0",
-      dbPath: DB_PATH,
-      hasServerGeminiKey: Boolean(process.env.GEMINI_API_KEY)
+      version: "3.0.0",
+      dbPath: getDbPathForUser(activeUid),
+      hasServerGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+      authenticated: Boolean(reqUser),
+      serverpod: {
+        enabled: Boolean(authDb.serverpod?.enabled),
+        url: authDb.serverpod?.url || "",
+        lastTestOk: Boolean(authDb.serverpod?.lastTestOk)
+      }
     });
+  }
+
+  // Auth: Phone Number OTP, Email OTP, Session & Serverpod Bridge
+  if (method === "GET" && pathname === "/api/auth/me") {
+    const authDb = readAuthDb();
+    return sendJson(res, 200, {
+      ok: true,
+      authenticated: Boolean(reqUser),
+      user: reqUser || null,
+      serverpod: authDb.serverpod
+    });
+  }
+
+  if (method === "GET" && pathname === "/api/auth/serverpod-config") {
+    const authDb = readAuthDb();
+    return sendJson(res, 200, { ok: true, serverpod: authDb.serverpod });
+  }
+
+  if (method === "PUT" && pathname === "/api/auth/serverpod-config") {
+    const authDb = readAuthDb();
+    authDb.serverpod = {
+      ...authDb.serverpod,
+      enabled: Boolean(body.enabled),
+      url: String(body.url || authDb.serverpod.url || "http://127.0.0.1:8082").trim().replace(/\/+$/, ""),
+      apiKey: typeof body.apiKey === "string" ? body.apiKey.trim() : authDb.serverpod.apiKey
+    };
+    writeAuthDb(authDb);
+    return sendJson(res, 200, { ok: true, serverpod: authDb.serverpod });
+  }
+
+  if (method === "POST" && pathname === "/api/auth/serverpod-test") {
+    const authDb = readAuthDb();
+    const targetUrl = String(body.url || authDb.serverpod.url || "http://127.0.0.1:8082").trim().replace(/\/+$/, "");
+    let testOk = false;
+    let msg = "";
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 3000);
+      const r = await fetch(targetUrl, { method: "GET", signal: ctrl.signal });
+      clearTimeout(t);
+      testOk = r.ok || r.status < 500;
+      msg = `Serverpod reachable (HTTP ${r.status})`;
+    } catch (err) {
+      testOk = false;
+      msg = `Serverpod not reachable at ${targetUrl} (${err.message || "offline"}). Local Node Auth stays active.`;
+    }
+    authDb.serverpod.url = targetUrl;
+    authDb.serverpod.lastTestAt = new Date().toISOString();
+    authDb.serverpod.lastTestOk = testOk;
+    authDb.serverpod.lastTestMsg = msg;
+    writeAuthDb(authDb);
+    return sendJson(res, 200, { ok: true, reachable: testOk, message: msg, serverpod: authDb.serverpod });
+  }
+
+  if (method === "POST" && pathname === "/api/auth/request-otp") {
+    const channel = body.channel === "email" ? "email" : "phone";
+    const norm = normalizeIdentifier(channel, body.identifier);
+    if (!norm) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: channel === "email" ? "Enter a valid email address" : "Enter a valid 10-digit phone number (e.g. 9876543210 or +919876543210)"
+      });
+    }
+    if (channel === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(norm)) {
+      return sendJson(res, 400, { ok: false, error: "Enter a valid email address" });
+    }
+
+    const otp = String(crypto.randomInt(100000, 999999));
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = crypto.createHash("sha256").update(`${salt}:${otp}`).digest("hex");
+    const key = `${channel}:${norm}`;
+
+    const authDb = readAuthDb();
+    authDb.otps[key] = {
+      channel,
+      identifier: norm,
+      salt,
+      hash,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+      attempts: 0
+    };
+    writeAuthDb(authDb);
+
+    let deliveryMode = "local-dev-otp";
+    if (authDb.serverpod?.enabled && authDb.serverpod?.url) {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 2500);
+        const spRes = await fetch(`${authDb.serverpod.url}/auth/requestOtp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channel, identifier: norm, otp }),
+          signal: ctrl.signal
+        });
+        clearTimeout(t);
+        if (spRes.ok) deliveryMode = "serverpod-bridge";
+      } catch {}
+    }
+
+    console.log(`[OTP:${channel.toUpperCase()}] ${norm} => ${otp} (${deliveryMode})`);
+    return sendJson(res, 200, {
+      ok: true,
+      channel,
+      identifier: norm,
+      expiresInSec: 300,
+      deliveryMode,
+      devOtp: deliveryMode === "local-dev-otp" ? otp : undefined
+    });
+  }
+
+  if (method === "POST" && pathname === "/api/auth/verify-otp") {
+    const channel = body.channel === "email" ? "email" : "phone";
+    const norm = normalizeIdentifier(channel, body.identifier);
+    const otpInput = String(body.otp || "").trim();
+    if (!norm || !/^\d{6}$/.test(otpInput)) {
+      return sendJson(res, 400, { ok: false, error: "Valid identifier and 6-digit OTP required" });
+    }
+
+    const authDb = readAuthDb();
+    const key = `${channel}:${norm}`;
+    const record = authDb.otps[key];
+    if (!record) {
+      return sendJson(res, 400, { ok: false, error: "No active OTP found. Request a new OTP." });
+    }
+    if (Date.now() > record.expiresAt) {
+      delete authDb.otps[key];
+      writeAuthDb(authDb);
+      return sendJson(res, 400, { ok: false, error: "OTP expired. Please request a new OTP." });
+    }
+    record.attempts += 1;
+    if (record.attempts > 5) {
+      delete authDb.otps[key];
+      writeAuthDb(authDb);
+      return sendJson(res, 429, { ok: false, error: "Too many failed attempts. Request a new OTP." });
+    }
+    const candidateHash = crypto.createHash("sha256").update(`${record.salt}:${otpInput}`).digest("hex");
+    if (candidateHash !== record.hash) {
+      writeAuthDb(authDb);
+      return sendJson(res, 401, { ok: false, error: "Incorrect OTP. Please try again." });
+    }
+
+    delete authDb.otps[key];
+
+    // If linking to currently signed-in user
+    if (body.linkToCurrentUser && reqUser) {
+      const cur = authDb.users[reqUser.id];
+      if (channel === "phone") cur.phone = norm;
+      else cur.email = norm;
+      cur.lastLoginAt = new Date().toISOString();
+      writeAuthDb(authDb);
+
+      const uState = readDbForUser(cur.id, cur);
+      if (channel === "phone") uState.profile.phone = norm;
+      else uState.profile.email = norm;
+      writeDbForUser(uState, cur.id);
+
+      const token = signToken(cur.id, authDb.secret);
+      return sendJson(res, 200, { ok: true, token, user: cur, state: uState, linked: true });
+    }
+
+    // Find existing user by phone or email
+    let user = Object.values(authDb.users).find((u) => (channel === "phone" ? u.phone === norm : u.email === norm));
+    let isNewUser = false;
+    if (!user) {
+      isNewUser = true;
+      const uid = "usr_" + crypto.randomBytes(6).toString("hex");
+      user = {
+        id: uid,
+        phone: channel === "phone" ? norm : "",
+        email: channel === "email" ? norm : "",
+        name: String(body.name || "").trim() || (channel === "email" ? norm.split("@")[0] : "Scholar"),
+        createdAt: new Date().toISOString(),
+        lastLoginAt: new Date().toISOString()
+      };
+      authDb.users[uid] = user;
+    } else {
+      if (body.name && String(body.name).trim()) user.name = String(body.name).trim();
+      user.lastLoginAt = new Date().toISOString();
+    }
+    writeAuthDb(authDb);
+
+    const userState = readDbForUser(user.id, user);
+    const token = signToken(user.id, authDb.secret);
+    return sendJson(res, 200, { ok: true, token, user, isNewUser, state: userState });
+  }
+
+  if (method === "POST" && pathname === "/api/auth/logout") {
+    return sendJson(res, 200, { ok: true });
   }
 
   // Full State
@@ -796,81 +1132,298 @@ async function handleApi(req, res, urlObj) {
     }
   }
 
-  // Billing, Receiving UPI, 7-Day Free Trial & ₹99/mo Subscription
+  // Billing, Locked Owner Receiving UPI, Razorpay, 7-Day Free Trial & ₹99/mo Subscription
   const isValidUpiId = (id) => /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(String(id || "").trim());
-  const buildUpiUri = ({ upiId, payeeName, amountINR, note, tr }) => {
-    const params = new URLSearchParams({
-      pa: String(upiId || "").trim(),
-      pn: String(payeeName || "AstraMentor").trim().slice(0, 40),
-      cu: "INR"
-    });
-    if (Number(amountINR) > 0) params.set("am", Number(amountINR).toFixed(2));
-    if (note) params.set("tn", String(note).slice(0, 60));
-    if (tr) params.set("tr", String(tr).slice(0, 35));
-    return `upi://pay?${params.toString()}`;
+  const buildUpiUri = ({ amountINR, note }) => {
+    const parts = [
+      `pa=${OWNER_UPI_ID}`,
+      `pn=${encodeURIComponent(OWNER_PAYEE_NAME)}`,
+      `cu=INR`
+    ];
+    if (Number(amountINR) > 0) parts.push(`am=${Number(amountINR).toFixed(2)}`);
+    if (note) parts.push(`tn=${encodeURIComponent(String(note).trim().slice(0, 50))}`);
+    return `upi://pay?${parts.join("&")}`;
   };
 
-  if (method === "PUT" && pathname === "/api/billing/merchant-upi") {
-    const upiId = String(body.upiId || "").trim();
-    const payeeName = String(body.payeeName || state.profile.name || "AstraMentor").trim();
-    if (!isValidUpiId(upiId)) {
-      return sendJson(res, 400, { ok: false, error: "Invalid UPI ID format (expected e.g. name@okaxis)" });
-    }
-    state.billing.merchantUpi = {
-      upiId,
-      payeeName,
-      connected: true,
-      updatedAt: new Date().toISOString()
+  // Razorpay Gateway Configuration, Orders, Signature Verify & Webhook
+  const getSafeRazorpayConfig = (authDb) => {
+    const r = authDb.razorpay || {};
+    const keyId = String(r.keyId || process.env.RAZORPAY_KEY_ID || "").trim();
+    const keySecret = String(r.keySecret || process.env.RAZORPAY_KEY_SECRET || "").trim();
+    const webhookSecret = String(r.webhookSecret || process.env.RAZORPAY_WEBHOOK_SECRET || "").trim();
+    return {
+      keyId,
+      configured: Boolean(keyId && keySecret),
+      mode: keyId.startsWith("rzp_live_") ? "live" : keyId ? "test" : "unconfigured",
+      settlementUpi: OWNER_UPI_ID,
+      payeeName: OWNER_PAYEE_NAME,
+      webhookSecretConfigured: Boolean(webhookSecret),
+      updatedAt: r.updatedAt || null
     };
-    writeDb(state);
-    return sendJson(res, 200, {
-      ok: true,
-      billing: state.billing,
-      sampleUpiLink: buildUpiUri({ upiId, payeeName, amountINR: 99, note: "AstraMentor Pro 1 Month" })
-    });
+  };
+
+  if (method === "GET" && pathname === "/api/razorpay/config") {
+    const authDb = readAuthDb();
+    return sendJson(res, 200, { ok: true, razorpay: getSafeRazorpayConfig(authDb) });
   }
 
-  if (method === "DELETE" && pathname === "/api/billing/merchant-upi") {
-    state.billing.merchantUpi = { upiId: "", payeeName: "AstraMentor", connected: false, updatedAt: null };
+  if (method === "PUT" && pathname === "/api/razorpay/config") {
+    const authDb = readAuthDb();
+    const keyId = String(body.keyId || "").trim();
+    const keySecret = String(body.keySecret || "").trim();
+    const webhookSecret = String(body.webhookSecret || "").trim();
+
+    if (!keyId || !/^rzp_(test|live)_[a-zA-Z0-9]+$/.test(keyId)) {
+      return sendJson(res, 400, { ok: false, error: "Invalid Razorpay Key ID (expected rzp_test_... or rzp_live_...)" });
+    }
+    if (!keySecret && !authDb.razorpay?.keySecret) {
+      return sendJson(res, 400, { ok: false, error: "Razorpay Key Secret is required" });
+    }
+
+    authDb.razorpay = {
+      keyId,
+      keySecret: keySecret || authDb.razorpay?.keySecret || "",
+      webhookSecret: webhookSecret || authDb.razorpay?.webhookSecret || "",
+      settlementUpi: OWNER_UPI_ID,
+      updatedAt: new Date().toISOString()
+    };
+    writeAuthDb(authDb);
+    return sendJson(res, 200, { ok: true, razorpay: getSafeRazorpayConfig(authDb) });
+  }
+
+  if (method === "DELETE" && pathname === "/api/razorpay/config") {
+    const authDb = readAuthDb();
+    authDb.razorpay = {
+      keyId: "",
+      keySecret: "",
+      webhookSecret: "",
+      settlementUpi: "rajnishgupta3969-1@okaxis",
+      updatedAt: null
+    };
+    writeAuthDb(authDb);
+    return sendJson(res, 200, { ok: true, razorpay: getSafeRazorpayConfig(authDb) });
+  }
+
+  if (method === "POST" && pathname === "/api/razorpay/create-order") {
+    const authDb = readAuthDb();
+    const keyId = String(authDb.razorpay?.keyId || process.env.RAZORPAY_KEY_ID || "").trim();
+    const keySecret = String(authDb.razorpay?.keySecret || process.env.RAZORPAY_KEY_SECRET || "").trim();
+    const settlementUpi = authDb.razorpay?.settlementUpi || "rajnishgupta3969-1@okaxis";
+    const planId = body.planId === "creator249" ? "creator249" : "pro99";
+    const planMeta = ASTRA_DATA.subscriptionPlans.find((p) => p.id === planId) || { name: "Astra Pro", priceINR: 99 };
+
+    const state = readDb();
+    const useCashback = Boolean(body.applyWalletCashback);
+    const walletAvail = useCashback ? Math.min(planMeta.priceINR, Number(state.earning.walletBalanceINR) || 0) : 0;
+    const netINR = Math.max(1, planMeta.priceINR - walletAvail);
+
+    if (!keyId || !keySecret) {
+      return sendJson(res, 400, {
+        ok: false,
+        razorpayConfigured: false,
+        error: "Razorpay Key ID & Key Secret not configured yet. Add them in Razorpay Setup or pay via Direct UPI QR."
+      });
+    }
+
+    try {
+      const authHeader = "Basic " + Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+      const rzpRes = await fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": authHeader
+        },
+        body: JSON.stringify({
+          amount: Math.round(netINR * 100),
+          currency: "INR",
+          receipt: `astra_${planId}_${Date.now()}`,
+          notes: {
+            planId,
+            planName: planMeta.name,
+            userId: activeUid || "guest",
+            settlementUpi
+          }
+        })
+      });
+      const order = await rzpRes.json();
+      if (!rzpRes.ok) {
+        return sendJson(res, rzpRes.status, { ok: false, error: order?.error?.description || "Razorpay order creation failed" });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        keyId,
+        order,
+        amountINR: netINR,
+        cashbackAppliedINR: walletAvail,
+        planId,
+        planName: planMeta.name,
+        settlementUpi,
+        prefill: {
+          name: reqUser?.name || state.profile.name || "Scholar",
+          contact: reqUser?.phone || state.profile.phone || "",
+          email: reqUser?.email || state.profile.email || ""
+        }
+      });
+    } catch (err) {
+      return sendJson(res, 502, { ok: false, error: `Could not reach Razorpay API: ${err.message}` });
+    }
+  }
+
+  if (method === "POST" && pathname === "/api/razorpay/verify-payment") {
+    const authDb = readAuthDb();
+    const keySecret = String(authDb.razorpay?.keySecret || process.env.RAZORPAY_KEY_SECRET || "").trim();
+    const orderId = String(body.razorpay_order_id || "").trim();
+    const paymentId = String(body.razorpay_payment_id || "").trim();
+    const signature = String(body.razorpay_signature || "").trim();
+
+    if (!keySecret || !orderId || !paymentId || !signature) {
+      return sendJson(res, 400, { ok: false, error: "Missing Razorpay signature verification fields" });
+    }
+
+    const expectedSig = crypto.createHmac("sha256", keySecret).update(`${orderId}|${paymentId}`).digest("hex");
+    const sigBuf = Buffer.from(signature, "utf8");
+    const expBuf = Buffer.from(expectedSig, "utf8");
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return sendJson(res, 400, { ok: false, error: "Invalid Razorpay payment signature" });
+    }
+
+    const state = readDb();
+    const planId = body.planId === "creator249" ? "creator249" : "pro99";
+    const planMeta = ASTRA_DATA.subscriptionPlans.find((p) => p.id === planId) || { name: "Astra Pro", priceINR: 99 };
+    const useCashback = Boolean(body.applyWalletCashback);
+    const walletAvail = useCashback ? Math.min(planMeta.priceINR, Number(state.earning.walletBalanceINR) || 0) : 0;
+    const netPaid = Math.max(0, planMeta.priceINR - walletAvail);
+    const settlementUpi = authDb.razorpay?.settlementUpi || state.billing.merchantUpi?.upiId || "rajnishgupta3969-1@okaxis";
+
+    if (walletAvail > 0) {
+      state.earning.walletBalanceINR = Math.max(0, (state.earning.walletBalanceINR || 0) - walletAvail);
+      state.earning.transactions.unshift({
+        id: "tx_" + Date.now(),
+        label: `Applied ₹${walletAvail} Study Cashback to ${planMeta.name}`,
+        amountINR: -walletAvail,
+        type: "debit",
+        ts: new Date().toISOString()
+      });
+    }
+
+    const invoice = {
+      id: "RZP-" + paymentId.slice(-8).toUpperCase(),
+      planId,
+      planName: planMeta.name,
+      grossINR: planMeta.priceINR,
+      cashbackUsedINR: walletAvail,
+      paidINR: netPaid,
+      receiverUpi: settlementUpi,
+      utr: paymentId,
+      orderId,
+      method: "Razorpay Verified UPI",
+      date: new Date().toISOString()
+    };
+
+    state.billing.receivedPayments = [
+      {
+        id: "pay_" + Date.now(),
+        amountINR: netPaid,
+        payerName: reqUser?.name || state.profile.name || "Subscriber",
+        payerUpi: "Razorpay UPI",
+        receiverUpi: settlementUpi,
+        utr: paymentId,
+        purpose: `${planMeta.name} (Razorpay Verified)`,
+        status: "verified",
+        ts: new Date().toISOString()
+      },
+      ...(state.billing.receivedPayments || [])
+    ].slice(0, 30);
+
+    state.billing = {
+      ...state.billing,
+      planId,
+      status: "active",
+      nextBillingAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      invoices: [invoice, ...(state.billing.invoices || [])].slice(0, 20)
+    };
     writeDb(state);
-    return sendJson(res, 200, { ok: true, billing: state.billing });
+    return sendJson(res, 200, { ok: true, verified: true, billing: state.billing, earning: state.earning, invoice });
+  }
+
+  if (method === "POST" && pathname === "/api/razorpay/create-payment-link") {
+    const authDb = readAuthDb();
+    const keyId = String(authDb.razorpay?.keyId || process.env.RAZORPAY_KEY_ID || "").trim();
+    const keySecret = String(authDb.razorpay?.keySecret || process.env.RAZORPAY_KEY_SECRET || "").trim();
+    if (!keyId || !keySecret) {
+      return sendJson(res, 400, { ok: false, error: "Razorpay Key ID & Secret required to create Razorpay Payment Link" });
+    }
+    const amountINR = Math.max(1, Number(body.amountINR) || 99);
+    const description = String(body.description || "AstraMentor Pro ₹99/month").trim();
+    try {
+      const authHeader = "Basic " + Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+      const rzpRes = await fetch("https://api.razorpay.com/v1/payment_links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": authHeader },
+        body: JSON.stringify({
+          amount: Math.round(amountINR * 100),
+          currency: "INR",
+          description,
+          upi_link: true,
+          notes: { settlement_upi: authDb.razorpay?.settlementUpi || "rajnishgupta3969-1@okaxis" }
+        })
+      });
+      const linkObj = await rzpRes.json();
+      if (!rzpRes.ok) {
+        return sendJson(res, rzpRes.status, { ok: false, error: linkObj?.error?.description || "Payment link creation failed" });
+      }
+      return sendJson(res, 200, { ok: true, shortUrl: linkObj.short_url, link: linkObj });
+    } catch (err) {
+      return sendJson(res, 502, { ok: false, error: err.message });
+    }
+  }
+
+  if (method === "POST" && pathname === "/api/razorpay/webhook") {
+    const authDb = readAuthDb();
+    const whSecret = String(authDb.razorpay?.webhookSecret || process.env.RAZORPAY_WEBHOOK_SECRET || "").trim();
+    const sig = String(req.headers["x-razorpay-signature"] || "").trim();
+    if (!whSecret || !sig) {
+      return sendJson(res, 400, { ok: false, error: "Webhook secret or signature missing" });
+    }
+    const expected = crypto.createHmac("sha256", whSecret).update(req.rawBody || "").digest("hex");
+    const sigBuf = Buffer.from(sig, "utf8");
+    const expBuf = Buffer.from(expected, "utf8");
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return sendJson(res, 401, { ok: false, error: "Invalid webhook signature" });
+    }
+    return sendJson(res, 200, { ok: true, event: body.event || "received" });
+  }
+
+  if ((method === "PUT" || method === "DELETE") && pathname === "/api/billing/merchant-upi") {
+    return sendJson(res, 403, { ok: false, error: `Receiving UPI is permanently locked to ${OWNER_UPI_ID}` });
   }
 
   if (method === "POST" && pathname === "/api/billing/upi-intent") {
-    const m = state.billing.merchantUpi || {};
-    const upiId = String(body.receiverUpiId || m.upiId || "").trim();
-    if (!isValidUpiId(upiId)) {
-      return sendJson(res, 400, { ok: false, error: "Connect your receiving UPI ID first" });
-    }
-    const payeeName = String(body.payeeName || m.payeeName || "AstraMentor").trim();
-    const amountINR = Math.max(0, Number(body.amountINR) || 0);
-    const note = String(body.note || "AstraMentor Payment").trim();
-    const tr = "ASTRA" + Date.now().toString().slice(-8);
+    const amountINR = Math.max(1, Number(body.amountINR) || 99);
+    const note = String(body.note || "AstraMentor Pro").trim();
     return sendJson(res, 200, {
       ok: true,
-      upiId,
-      payeeName,
+      upiId: OWNER_UPI_ID,
+      payeeName: OWNER_PAYEE_NAME,
       amountINR,
-      tr,
-      upiUri: buildUpiUri({ upiId, payeeName, amountINR, note, tr })
+      upiUri: buildUpiUri({ amountINR, note })
     });
   }
 
   if (method === "POST" && pathname === "/api/billing/record-payment") {
-    const m = state.billing.merchantUpi || {};
-    if (!m.connected || !m.upiId) {
-      return sendJson(res, 400, { ok: false, error: "Receiving UPI not connected" });
-    }
     const amountINR = Math.max(1, Number(body.amountINR) || 99);
-    const utr = String(body.utr || "").trim() || ("UTR" + Date.now().toString().slice(-9));
+    const utr = String(body.utr || "").trim();
+    if (!/^[a-zA-Z0-9]{8,24}$/.test(utr)) {
+      return sendJson(res, 400, { ok: false, error: "Valid 8-24 character UTR / UPI Reference Number required" });
+    }
     const entry = {
       id: "pay_" + Date.now(),
       amountINR,
-      payerName: String(body.payerName || "Customer").trim(),
+      payerName: String(body.payerName || reqUser?.name || "Customer").trim(),
       payerUpi: String(body.payerUpi || "").trim(),
-      receiverUpi: m.upiId,
+      receiverUpi: OWNER_UPI_ID,
       utr,
-      purpose: String(body.purpose || "Direct UPI Collection").trim(),
+      purpose: String(body.purpose || "Direct UPI Payment").trim(),
       status: "recorded",
       ts: new Date().toISOString()
     };
@@ -900,6 +1453,14 @@ async function handleApi(req, res, urlObj) {
     const useCashback = Boolean(body.applyWalletCashback);
     const walletAvail = useCashback ? Math.min(planMeta.priceINR, Number(state.earning.walletBalanceINR) || 0) : 0;
     const netPaid = Math.max(0, planMeta.priceINR - walletAvail);
+    const utr = String(body.utr || "").trim();
+
+    if (netPaid > 0 && !/^[a-zA-Z0-9]{8,24}$/.test(utr)) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: `Please pay ₹${netPaid} to ${OWNER_UPI_ID} and enter your valid UTR / Transaction Reference Number (8-24 chars).`
+      });
+    }
 
     if (walletAvail > 0) {
       state.earning.walletBalanceINR = Math.max(0, (state.earning.walletBalanceINR || 0) - walletAvail);
@@ -912,8 +1473,6 @@ async function handleApi(req, res, urlObj) {
       });
     }
 
-    const receiverUpi = state.billing.merchantUpi?.upiId || "";
-    const utr = String(body.utr || "").trim();
     const nextCycle = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
     const invoice = {
       id: "INV-" + Math.random().toString(36).slice(2, 8).toUpperCase(),
@@ -922,22 +1481,22 @@ async function handleApi(req, res, urlObj) {
       grossINR: planMeta.priceINR,
       cashbackUsedINR: walletAvail,
       paidINR: netPaid,
-      receiverUpi,
-      utr: utr || "CASHBACK/INSTANT",
-      method: body.upiId ? `UPI (${body.upiId})` : "UPI QR / Direct",
+      receiverUpi: OWNER_UPI_ID,
+      utr: netPaid === 0 ? "CASHBACK_100PCT" : utr,
+      method: netPaid === 0 ? "100% Study Cashback" : "Direct UPI QR",
       date: new Date().toISOString()
     };
-    if (netPaid > 0 && receiverUpi) {
+    if (netPaid > 0) {
       state.billing.receivedPayments = [
         {
           id: "pay_" + Date.now(),
           amountINR: netPaid,
-          payerName: state.profile.name || "Subscriber",
+          payerName: reqUser?.name || state.profile.name || "Subscriber",
           payerUpi: body.upiId || "",
-          receiverUpi,
-          utr: utr || invoice.id,
+          receiverUpi: OWNER_UPI_ID,
+          utr,
           purpose: `${planMeta.name} Subscription`,
-          status: utr ? "utr-submitted" : "pending-verify",
+          status: "utr-submitted",
           ts: new Date().toISOString()
         },
         ...(state.billing.receivedPayments || [])
