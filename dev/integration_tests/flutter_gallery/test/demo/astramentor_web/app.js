@@ -18,6 +18,8 @@
   let currentUser = null;
   let serverpodConfig = { enabled: false, url: "http://127.0.0.1:8082", lastTestOk: false, lastTestMsg: "" };
   let razorpayConfig = { keyId: "", configured: false, mode: "unconfigured", settlementUpi: "rajnishgupta3969-1@okaxis" };
+  let ownerPinSession = "";
+  let deferredInstallPrompt = null;
   let authChannel = "phone";
   let pendingOtpIdentifier = "";
 
@@ -348,6 +350,7 @@
     state.profile.activeView = viewId;
     $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewId}`));
     $$(".nav-item").forEach((n) => n.classList.toggle("active", n.dataset.view === viewId));
+    $$(".mbn-item").forEach((n) => n.classList.toggle("active", n.dataset.view === viewId));
     $("#page-title").textContent = VIEW_TITLES[viewId] || "AstraMentor";
     $("#sidebar").classList.remove("open");
     saveLocalCache();
@@ -1686,18 +1689,116 @@
   }
 
   /* ---------------- ₹99 Pro, Earning & Future-Tech Lab ---------------- */
+  function hasClientProAccess() {
+    const b = state?.billing || {};
+    if (b.status === "active") {
+      if (!b.nextBillingAt) return true;
+      return Date.now() < new Date(b.nextBillingAt).getTime();
+    }
+    if (b.status === "trial") {
+      if (!b.trialEndsAt) return true;
+      return Date.now() < new Date(b.trialEndsAt).getTime();
+    }
+    return false;
+  }
+
+  function renderTrialAndLocks() {
+    const b = state?.billing || {};
+    const unlocked = hasClientProAccess();
+    const globalBar = $("#trial-global-bar");
+    if (globalBar) {
+      if (b.status === "active" && unlocked) {
+        globalBar.classList.add("hidden");
+      } else {
+        globalBar.classList.remove("hidden");
+        globalBar.classList.toggle("expired", !unlocked);
+        if (unlocked && b.status === "trial") {
+          const endMs = b.trialEndsAt ? new Date(b.trialEndsAt).getTime() : Date.now() + 7 * 86400000;
+          const diff = Math.max(0, endMs - Date.now());
+          const d = Math.floor(diff / 86400000);
+          const h = Math.floor((diff % 86400000) / 3600000);
+          const m = Math.floor((diff % 3600000) / 60000);
+          const s = Math.floor((diff % 60000) / 1000);
+          $("#trial-global-badge").textContent = "⏳ 7-Day Free Trial";
+          $("#trial-global-text").textContent = `${d}d ${String(h).padStart(2, "0")}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s remaining before Pro features lock`;
+          $("#trial-global-cta-btn").textContent = "🔑 Enter 12-Digit PIN / ₹99";
+        } else {
+          $("#trial-global-badge").textContent = "🔒 Trial Expired";
+          $("#trial-global-text").textContent =
+            b.status === "pending_verification"
+              ? "UTR submitted — enter 12-digit PIN from owner or wait for UTR approval to unlock."
+              : "Your 7-Day Free Trial ended! Pay ₹99 & enter your 12-digit Activation PIN to unlock.";
+          $("#trial-global-cta-btn").textContent = "🔓 Unlock Now (PIN / ₹99)";
+        }
+      }
+    }
+
+    // Lock / Unlock Pro views cleanly
+    const proViews = ["planner", "routine", "mentors", "field-finder", "recall"];
+    proViews.forEach((vId) => {
+      const sec = $(`#view-${vId}`);
+      if (!sec) return;
+      let shield = $(".view-locked-shield", sec);
+      if (!unlocked) {
+        if (!shield) {
+          shield = document.createElement("div");
+          shield.className = "view-locked-shield";
+          shield.innerHTML = `
+            <h3>🔒 7-Day Free Trial Ended — Feature Locked</h3>
+            <p class="muted" style="max-width:480px;">Pay ₹99/month to <strong>rajnishgupta3969-1@okaxis</strong> and enter your <strong>12-digit One-Time Activation PIN</strong> once in <strong>₹99 Pro &amp; Earn Lab</strong> to unlock all features for 30 days.</p>
+            <button type="button" class="btn btn-glow jump-unlock-btn">🔑 Pay ₹99 &amp; Enter 12-Digit PIN</button>
+          `;
+          $(".jump-unlock-btn", shield).addEventListener("click", () => {
+            switchView("earning");
+            setTimeout(() => $("#redeem-pin-inp")?.focus(), 120);
+          });
+          sec.prepend(shield);
+        }
+        Array.from(sec.children).forEach((ch) => {
+          if (!ch.classList.contains("view-locked-shield")) ch.classList.add("locked-dimmed");
+        });
+      } else {
+        if (shield) shield.remove();
+        Array.from(sec.children).forEach((ch) => ch.classList.remove("locked-dimmed"));
+      }
+    });
+
+    // Update Single 12-Digit PIN Card state
+    const pinForm = $("#redeem-pin-form");
+    const pinBanner = $("#pin-active-banner");
+    const pinPill = $("#pin-card-status-pill");
+    if (pinForm && pinBanner && pinPill) {
+      if (b.status === "active" && unlocked) {
+        pinForm.classList.add("hidden");
+        pinBanner.classList.remove("hidden");
+        const p = window.ASTRA_DATA.subscriptionPlans.find((x) => x.id === b.planId);
+        pinBanner.innerHTML = `✓ <strong>${escapeHtml(p?.name || "Pro Plan")} Active!</strong> All features unlocked until ${b.nextBillingAt ? new Date(b.nextBillingAt).toLocaleDateString() : "next cycle"}.${b.activatedWithPin ? ` (Activated with PIN <code>${escapeHtml(b.activatedWithPin)}</code>)` : ""}`;
+        pinPill.textContent = "● Unlocked";
+        pinPill.style.color = "var(--success)";
+      } else {
+        pinForm.classList.remove("hidden");
+        pinBanner.classList.add("hidden");
+        pinPill.textContent = unlocked ? "Trial Active" : "🔒 Locked";
+        pinPill.style.color = unlocked ? "var(--accent-2)" : "var(--danger)";
+      }
+    }
+  }
+
   function getTrialRemainingLabel() {
     const b = state.billing || {};
     if (b.status === "active") {
       const p = window.ASTRA_DATA.subscriptionPlans.find((x) => x.id === b.planId);
       return { badge: `✦ ${p?.name || "Pro"} Active`, pill: `₹${p?.priceINR || 99}/mo Active`, nav: `₹${p?.priceINR || 99}` };
     }
+    if (b.status === "pending_verification") {
+      return { badge: "⏳ UTR Submitted · Pending Owner Verify", pill: "Verifying UTR", nav: "PENDING" };
+    }
     const endMs = b.trialEndsAt ? new Date(b.trialEndsAt).getTime() : Date.now() + 7 * 86400000;
     const diff = Math.max(0, endMs - Date.now());
     const days = Math.floor(diff / 86400000);
     const hrs = Math.floor((diff % 86400000) / 3600000);
     if (diff <= 0) {
-      return { badge: "⚠ Trial Ended — Upgrade ₹99/mo", pill: "0d 00h left", nav: "₹99" };
+      return { badge: "🔒 Trial Ended — Enter 12-Digit PIN / Pay ₹99", pill: "EXPIRED", nav: "LOCKED" };
     }
     return { badge: "✦ 7-Day Free Trial Active", pill: `${days}d ${String(hrs).padStart(2, "0")}h left`, nav: "1W FREE" };
   }
@@ -1754,6 +1855,7 @@
 
     // Receiving UPI Panel & QR
     renderMerchantUpiPanel();
+    renderTrialAndLocks();
 
     // Bio-sync sync UI
     $("#biosync-battery-slider").value = e.energyBattery ?? 78;
@@ -1834,11 +1936,10 @@
           <span class="subj-cat">₹${pk.priceINR} · ${pk.sales} sales</span>
         </div>
         <div class="earner-row-top">
-          <span class="muted" style="font-size:0.75rem;">By ${escapeHtml(pk.author)} · Earned ₹${pk.earningsINR}</span>
-          <button type="button" class="btn btn-sm btn-ghost sim-sale-btn">+1 Unlock (80% Share)</button>
+          <span class="muted" style="font-size:0.75rem;">By ${escapeHtml(pk.author)} · ${pk.type || "Study Pack"}</span>
+          <span class="subj-cat">Listed</span>
         </div>
       `;
-      $(".sim-sale-btn", row).addEventListener("click", () => simulatePackSale(pk.id));
       pList.appendChild(row);
     });
 
@@ -1930,6 +2031,18 @@
   }
 
   async function activateFreeTrial() {
+    if (backendOnline) {
+      try {
+        const res = await api("POST", "/api/billing/start-trial");
+        state.billing = res.billing;
+        saveLocalCache();
+        renderEarningLab();
+        showToast("1-Week Free Trial activated! All Pro features unlocked.");
+      } catch (err) {
+        showToast(err.message || "Free trial already used on this account.");
+      }
+      return;
+    }
     const now = Date.now();
     const ends = now + 7 * 24 * 60 * 60 * 1000;
     state.billing = {
@@ -1941,7 +2054,6 @@
       nextBillingAt: new Date(ends).toISOString()
     };
     saveLocalCache();
-    if (backendOnline) api("POST", "/api/billing/start-trial").catch(() => {});
     renderEarningLab();
     showToast("1-Week Free Trial activated! All Pro features unlocked.");
   }
@@ -2311,6 +2423,7 @@
   /* ---------------- Event Wiring ---------------- */
   function wireEvents() {
     $$(".nav-item").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
+    $$(".mbn-item").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
     $$("[data-jump]").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.jump)));
     $("#mobile-menu-toggle").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
     $$("[data-close-modal]").forEach((btn) => {
@@ -3044,24 +3157,31 @@
         return showToast(`Please pay ₹${net} to ${OWNER_UPI_ID} and enter your valid 12-digit UTR number.`);
       }
 
+      let pendingVerification = false;
       if (backendOnline) {
         try {
           const res = await api("POST", "/api/billing/subscribe", { planId, upiId, utr, applyWalletCashback });
           state.billing = res.billing;
           state.earning = res.earning;
+          pendingVerification = Boolean(res.pendingVerification);
         } catch (err) {
           return showToast(err.message);
         }
       } else {
         state.billing.planId = planId;
-        state.billing.status = "active";
+        state.billing.status = net > 0 ? "pending_verification" : "active";
         state.billing.upiId = upiId;
+        pendingVerification = net > 0;
       }
       saveLocalCache();
       $("#checkout-modal").classList.add("hidden");
       renderEarningLab();
-      launchConfetti();
-      showToast(`Activated ${planId === "creator249" ? "Creator Elite" : "Astra Pro ₹99/mo"}!`);
+      if (!pendingVerification) launchConfetti();
+      showToast(
+        pendingVerification
+          ? `UTR ${utr} submitted! Owner will verify & activate your Pro plan shortly.`
+          : `Activated ${planId === "creator249" ? "Creator Elite" : "Astra Pro ₹99/mo"}!`
+      );
     });
 
     // Locked Owner UPI Actions
@@ -3082,71 +3202,239 @@
       showToast("Copied NPCI UPI Payment Link!");
     });
 
-    $("#record-manual-upi-btn").addEventListener("click", async () => {
-      const amt = Number(prompt("Amount received (₹):", "99")) || 99;
-      const utr = prompt("Enter 12-digit UTR / UPI Ref No.:", "");
-      if (!utr || !/^[a-zA-Z0-9]{8,24}$/.test(utr.trim())) {
-        return showToast("Enter a valid 8-24 char UTR / Ref number.");
-      }
-      if (backendOnline) {
-        try {
-          const res = await api("POST", "/api/billing/record-payment", { amountINR: amt, utr: utr.trim(), purpose: "Direct UPI Payment" });
-          state.billing = res.billing;
-        } catch (err) {
-          return showToast(err.message);
-        }
-      } else {
-        state.billing.receivedPayments.unshift({ id: "pay_" + Date.now(), amountINR: amt, utr: utr.trim(), receiverUpi: OWNER_UPI_ID, purpose: "Direct UPI Payment" });
-      }
-      saveLocalCache();
-      renderMerchantUpiPanel();
-      showToast(`Logged ₹${amt} UPI receipt (UTR ${utr.trim()})!`);
+    // Owner Admin Console (PIN-Protected)
+    const ownerHeaders = () => ({
+      "Content-Type": "application/json",
+      "x-owner-pin": ownerPinSession
     });
 
-    // Razorpay Setup & Checkout (settlement locked to OWNER_UPI_ID)
+    const renderOwnerPendingList = (list) => {
+      const wrap = $("#owner-pending-list");
+      if (!wrap) return;
+      wrap.innerHTML = list.length
+        ? list
+            .map(
+              (p) => `
+          <div class="earner-row">
+            <div class="earner-row-top">
+              <strong>₹${p.amountINR} · ${escapeHtml(p.planName)} (${escapeHtml(p.userName)})</strong>
+              <span class="subj-cat">${escapeHtml(p.status)}</span>
+            </div>
+            <div class="muted" style="font-size:0.76rem;">UTR: <code>${escapeHtml(p.utr)}</code> · ${escapeHtml(p.phone || p.email || "Guest")}</div>
+            ${
+              p.status === "pending"
+                ? `<div class="btn-group">
+                    <button type="button" class="btn btn-sm btn-primary owner-approve-btn" data-pid="${escapeHtml(p.id)}">✓ Approve &amp; Activate</button>
+                    <button type="button" class="btn btn-sm btn-ghost danger-btn owner-reject-btn" data-pid="${escapeHtml(p.id)}">✕ Reject</button>
+                  </div>`
+                : ""
+            }
+          </div>`
+            )
+            .join("")
+        : `<p class="muted" style="font-size:0.78rem;">No UTR requests yet.</p>`;
+
+      $$(".owner-approve-btn", wrap).forEach((btn) => {
+        btn.addEventListener("click", () => reviewOwnerPayment(btn.dataset.pid, "approve"));
+      });
+      $$(".owner-reject-btn", wrap).forEach((btn) => {
+        btn.addEventListener("click", () => reviewOwnerPayment(btn.dataset.pid, "reject"));
+      });
+    };
+
+    const reviewOwnerPayment = async (payId, action) => {
+      const r = await fetch(`/api/owner/payments/${encodeURIComponent(payId)}/${action}`, {
+        method: "POST",
+        headers: ownerHeaders(),
+        body: "{}"
+      });
+      const data = await r.json();
+      if (!r.ok) return showToast(data.error || "Action failed");
+      renderOwnerPendingList(data.pendingPayments || []);
+      // Reload state in case owner approved their own current session
+      const stRes = await fetch("/api/state", { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+      if (stRes.ok) {
+        const p = await stRes.json();
+        if (p.state) state = p.state;
+        renderEarningLab();
+      }
+      showToast(`Payment ${action}d!`);
+    };
+
+    $("#open-owner-panel-btn")?.addEventListener("click", () => {
+      $("#api-modal").classList.add("hidden");
+      $("#owner-modal").classList.remove("hidden");
+    });
+
+    $("#owner-pin-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pin = $("#owner-pin-inp").value.trim();
+      const r = await fetch("/api/owner/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin })
+      });
+      const data = await r.json();
+      if (!r.ok || !data.ok) return showToast(data.error || "Wrong Owner PIN");
+      ownerPinSession = pin;
+      razorpayConfig = data.razorpay || razorpayConfig;
+      $("#owner-admin-body").classList.remove("hidden");
+      $("#owner-rzp-status").textContent = razorpayConfig.configured ? `● ${razorpayConfig.mode.toUpperCase()} Connected` : "Keys Needed";
+      if (razorpayConfig.keyId) $("#rzp-key-id-inp").value = razorpayConfig.keyId;
+      $("#rzp-disconnect-btn").classList.toggle("hidden", !razorpayConfig.configured);
+      renderOwnerPendingList(data.pendingPayments || []);
+      const pinsRes = await fetch("/api/owner/pins", { headers: ownerHeaders() });
+      if (pinsRes.ok) {
+        const pinsData = await pinsRes.json();
+        renderOwnerPinsList(pinsData.pins || []);
+      }
+      showToast("Owner Console unlocked!");
+    });
+
+    const renderOwnerPinsList = (pins) => {
+      const wrap = $("#owner-pins-list");
+      if (!wrap) return;
+      wrap.innerHTML = pins.length
+        ? pins
+            .slice(0, 10)
+            .map(
+              (p) => `
+          <div class="ledger-row">
+            <span><code>${escapeHtml(p.masked)}</code> · ${escapeHtml(p.planId)} (${p.days}d)${p.note ? ` · ${escapeHtml(p.note)}` : ""}</span>
+            <span class="${p.used ? "ledger-debit" : "ledger-credit"}">${p.used ? "USED" : "READY"}</span>
+          </div>`
+            )
+            .join("")
+        : `<p class="muted" style="font-size:0.76rem;">No 12-digit PINs generated yet.</p>`;
+    };
+
+    // Single 12-Digit PIN Redeem (One-Time Use, One Place)
+    $("#trial-global-cta-btn")?.addEventListener("click", () => {
+      switchView("earning");
+      setTimeout(() => $("#redeem-pin-inp")?.focus(), 120);
+    });
+
+    $("#redeem-pin-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rawPin = $("#redeem-pin-inp").value.replace(/[\s-]/g, "").trim();
+      if (!/^\d{12}$/.test(rawPin)) {
+        return showToast("Enter an exact 12-digit Activation PIN (numbers only).");
+      }
+      try {
+        const res = await api("POST", "/api/billing/redeem-pin", { pin: rawPin });
+        state.billing = res.billing;
+        $("#redeem-pin-inp").value = "";
+        saveLocalCache();
+        renderEarningLab();
+        renderTrialAndLocks();
+        launchConfetti();
+        showToast("12-Digit PIN Accepted! All Pro features unlocked for 30 days.");
+      } catch (err) {
+        showToast(err.message || "Invalid or already used PIN");
+      }
+    });
+
+    // Owner: Generate 12-Digit Customer PIN & Test Trial Expiry
+    $("#owner-gen-pin-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!ownerPinSession) return showToast("Unlock Owner Console first.");
+      const planId = $("#owner-pin-plan").value;
+      const note = $("#owner-pin-note").value.trim();
+      const r = await fetch("/api/owner/generate-pin", {
+        method: "POST",
+        headers: ownerHeaders(),
+        body: JSON.stringify({ planId, days: 30, note })
+      });
+      const data = await r.json();
+      if (!r.ok) return showToast(data.error || "Failed to generate PIN");
+      const box = $("#owner-generated-pin-box");
+      box.classList.remove("hidden");
+      box.innerHTML = `<strong>One-Time 12-Digit PIN:</strong> <code style="font-size:1.1rem;color:var(--accent-2);">${data.formattedPin}</code> <button type="button" class="btn btn-sm btn-primary" id="copy-gen-pin-btn" style="margin-left:8px;">📋 Copy</button>`;
+      $("#copy-gen-pin-btn", box).addEventListener("click", () => {
+        navigator.clipboard?.writeText(data.pin).catch(() => {});
+        showToast("Copied 12-digit PIN: " + data.pin);
+      });
+      $("#owner-pin-note").value = "";
+      const pinsRes = await fetch("/api/owner/pins", { headers: ownerHeaders() });
+      if (pinsRes.ok) renderOwnerPinsList((await pinsRes.json()).pins || []);
+      showToast("12-Digit One-Time PIN generated!");
+    });
+
+    $("#owner-expire-trial-btn")?.addEventListener("click", async () => {
+      if (!ownerPinSession) return;
+      const r = await fetch("/api/owner/expire-trial", { method: "POST", headers: ownerHeaders(), body: "{}" });
+      const data = await r.json();
+      if (!r.ok) return showToast(data.error || "Failed");
+      state.billing = data.billing;
+      saveLocalCache();
+      $("#owner-modal").classList.add("hidden");
+      renderEarningLab();
+      renderTrialAndLocks();
+      showToast("Trial expired! Pro features are now locked until ₹99 / 12-digit PIN.");
+    });
+
+    $("#owner-refresh-btn").addEventListener("click", async () => {
+      if (!ownerPinSession) return;
+      const r = await fetch("/api/owner/pending-payments", { headers: ownerHeaders() });
+      const data = await r.json();
+      if (r.ok) renderOwnerPendingList(data.pendingPayments || []);
+    });
+
+    // Razorpay Setup (Protected by Owner PIN)
     $("#razorpay-config-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const keyId = $("#rzp-key-id-inp").value.trim();
       const keySecret = $("#rzp-key-secret-inp").value.trim();
-      try {
-        const res = await api("PUT", "/api/razorpay/config", { keyId, keySecret });
-        razorpayConfig = res.razorpay;
-        $("#rzp-key-secret-inp").value = "";
-        renderMerchantUpiPanel();
-        showToast(`Razorpay (${razorpayConfig.mode}) connected to ${OWNER_UPI_ID}!`);
-      } catch (err) {
-        showToast(err.message);
-      }
+      const r = await fetch("/api/razorpay/config", {
+        method: "PUT",
+        headers: ownerHeaders(),
+        body: JSON.stringify({ keyId, keySecret })
+      });
+      const data = await r.json();
+      if (!r.ok) return showToast(data.error || "Failed to save keys");
+      razorpayConfig = data.razorpay;
+      $("#rzp-key-secret-inp").value = "";
+      $("#owner-rzp-status").textContent = `● ${razorpayConfig.mode.toUpperCase()} Connected`;
+      $("#rzp-disconnect-btn").classList.remove("hidden");
+      renderMerchantUpiPanel();
+      showToast(`Razorpay (${razorpayConfig.mode}) connected to ${OWNER_UPI_ID}!`);
     });
 
     $("#rzp-disconnect-btn").addEventListener("click", async () => {
-      try {
-        const res = await api("DELETE", "/api/razorpay/config");
-        razorpayConfig = res.razorpay;
-        $("#rzp-key-id-inp").value = "";
-        $("#rzp-key-secret-inp").value = "";
-        renderMerchantUpiPanel();
-        showToast("Razorpay keys cleared.");
-      } catch (err) {
-        showToast(err.message);
-      }
+      const r = await fetch("/api/razorpay/config", { method: "DELETE", headers: ownerHeaders() });
+      const data = await r.json();
+      if (!r.ok) return showToast(data.error || "Failed");
+      razorpayConfig = data.razorpay;
+      $("#rzp-key-id-inp").value = "";
+      $("#rzp-key-secret-inp").value = "";
+      $("#owner-rzp-status").textContent = "Keys Needed";
+      $("#rzp-disconnect-btn").classList.add("hidden");
+      renderMerchantUpiPanel();
+      showToast("Razorpay keys cleared.");
     });
 
     $("#rzp-gen-link-btn").addEventListener("click", async () => {
       const amt = Number($("#merchant-qr-amt-inp").value) || 99;
-      try {
-        const res = await api("POST", "/api/razorpay/create-payment-link", {
-          amountINR: amt,
-          description: `AstraMentor Subscription ₹${amt}`
-        });
-        const box = $("#rzp-link-preview");
-        box.classList.remove("hidden");
-        box.innerHTML = `<strong>Razorpay UPI Link:</strong> <a href="${escapeHtml(res.shortUrl)}" target="_blank" rel="noopener">${escapeHtml(res.shortUrl)}</a>`;
-        navigator.clipboard?.writeText(res.shortUrl).catch(() => {});
-        showToast("Razorpay UPI Payment Link created & copied!");
-      } catch (err) {
-        showToast(err.message);
-      }
+      const r = await fetch("/api/razorpay/create-payment-link", {
+        method: "POST",
+        headers: ownerHeaders(),
+        body: JSON.stringify({ amountINR: amt, description: `AstraMentor Subscription ₹${amt}` })
+      });
+      const res = await r.json();
+      if (!r.ok) return showToast(res.error || "Failed to create link");
+      const box = $("#rzp-link-preview");
+      box.classList.remove("hidden");
+      box.innerHTML = `<strong>Razorpay UPI Link:</strong> <a href="${escapeHtml(res.shortUrl)}" target="_blank" rel="noopener">${escapeHtml(res.shortUrl)}</a>`;
+      navigator.clipboard?.writeText(res.shortUrl).catch(() => {});
+      showToast("Razorpay UPI Payment Link created & copied!");
+    });
+
+    $("#pwa-install-btn")?.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      $("#pwa-install-btn").classList.add("hidden");
     });
 
     $("#checkout-razorpay-btn").addEventListener("click", async () => {
@@ -3443,7 +3731,10 @@
     });
 
     document.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        $("#owner-modal").classList.remove("hidden");
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         openCmdPalette();
       } else if (e.key === "Escape") {
@@ -3464,6 +3755,7 @@
       const now = new Date();
       $("#live-date-label").textContent = now.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
       $("#live-clock-pill").textContent = now.toLocaleTimeString(undefined, { hour12: false });
+      renderTrialAndLocks();
     };
     updateClock();
     setInterval(updateClock, 1000);
@@ -3577,6 +3869,15 @@
     wireEvents();
     startLiveClock();
     initAmbientCanvas();
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      $("#pwa-install-btn")?.classList.remove("hidden");
+    });
   }
 
   document.addEventListener("DOMContentLoaded", init);

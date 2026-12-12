@@ -169,7 +169,8 @@ function readAuthDb() {
       usedUtrs: {},
       trialUsedByUser: {},
       pendingPayments: [],
-      dailyRewards: {}
+      dailyRewards: {},
+      activationPins: {}
     };
     fs.writeFileSync(AUTH_DB_PATH, JSON.stringify(init, null, 2), "utf8");
     return init;
@@ -200,7 +201,8 @@ function readAuthDb() {
       usedUtrs: parsed.usedUtrs || {},
       trialUsedByUser: parsed.trialUsedByUser || {},
       pendingPayments: Array.isArray(parsed.pendingPayments) ? parsed.pendingPayments : [],
-      dailyRewards: parsed.dailyRewards || {}
+      dailyRewards: parsed.dailyRewards || {},
+      activationPins: parsed.activationPins || {}
     };
   } catch {
     return {
@@ -770,9 +772,33 @@ async function handleApi(req, res, urlObj) {
     }
   }
 
+  const hasProAccess = (st) => {
+    const b = st?.billing || {};
+    if (b.status === "active") {
+      if (!b.nextBillingAt) return true;
+      return Date.now() < new Date(b.nextBillingAt).getTime();
+    }
+    if (b.status === "trial") {
+      if (!b.trialEndsAt) return true;
+      return Date.now() < new Date(b.trialEndsAt).getTime();
+    }
+    return false;
+  };
+
+  const requireProAccess = (st) => {
+    if (hasProAccess(st)) return true;
+    sendJson(res, 403, {
+      ok: false,
+      locked: true,
+      error: "7-Day Free Trial expired! Pay ₹99/mo & enter your 12-digit Activation PIN to unlock all features."
+    });
+    return false;
+  };
+
   // Planner Endpoints
   match = pathname.match(/^\/api\/planner\/([^/]+)\/generate$/);
   if (match && method === "POST") {
+    if (!requireProAccess(state)) return;
     const dateStr = decodeURIComponent(match[1]);
     if (body.scheduleSettings) {
       state.scheduleSettings = { ...state.scheduleSettings, ...body.scheduleSettings };
@@ -1022,6 +1048,7 @@ async function handleApi(req, res, urlObj) {
     }
 
     if (method === "POST") {
+      if (!requireProAccess(state)) return;
       const message = String(body.message || "").trim();
       if (!message) return sendJson(res, 400, { ok: false, error: "Message required" });
       if (!state.mentors.chats[id]) state.mentors.chats[id] = [];
@@ -1658,6 +1685,127 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true, payment: rec, pendingPayments: authDb.pendingPayments });
   }
 
+  // 12-Digit One-Time Activation PIN (Owner generates -> Customer enters once in one place)
+  const hashPin12 = (pin) => crypto.createHash("sha256").update(`ASTRA_PIN12:${pin}`).digest("hex");
+
+  if (method === "POST" && pathname === "/api/owner/generate-pin") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required" });
+    }
+    const planId = body.planId === "creator249" ? "creator249" : "pro99";
+    const days = Math.max(1, Math.min(365, Number(body.days) || 30));
+    const p1 = String(crypto.randomInt(100000, 999999));
+    const p2 = String(crypto.randomInt(100000, 999999));
+    const rawPin = p1 + p2; // 12 digits
+    const masked = `${rawPin.slice(0, 4)}-****-${rawPin.slice(8)}`;
+    const pinHash = hashPin12(rawPin);
+
+    const authDb = readAuthDb();
+    authDb.activationPins[pinHash] = {
+      id: "pin_" + Date.now(),
+      masked,
+      planId,
+      days,
+      note: String(body.note || "").trim().slice(0, 60),
+      createdAt: new Date().toISOString(),
+      used: false,
+      usedByUserId: null,
+      usedAt: null
+    };
+    writeAuthDb(authDb);
+    return sendJson(res, 201, {
+      ok: true,
+      pin: rawPin,
+      formattedPin: `${rawPin.slice(0, 4)}-${rawPin.slice(4, 8)}-${rawPin.slice(8)}`,
+      record: authDb.activationPins[pinHash]
+    });
+  }
+
+  if (method === "GET" && pathname === "/api/owner/pins") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required" });
+    }
+    const authDb = readAuthDb();
+    const pins = Object.values(authDb.activationPins || {}).sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+    return sendJson(res, 200, { ok: true, pins });
+  }
+
+  if (method === "POST" && pathname === "/api/owner/expire-trial") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required" });
+    }
+    state.billing.status = "trial";
+    state.billing.planId = "trial";
+    state.billing.trialEndsAt = new Date(Date.now() - 60 * 1000).toISOString();
+    state.billing.nextBillingAt = state.billing.trialEndsAt;
+    writeDb(state);
+    return sendJson(res, 200, { ok: true, billing: state.billing });
+  }
+
+  if (method === "POST" && pathname === "/api/billing/redeem-pin") {
+    const cleanPin = String(body.pin || "").replace(/[\s-]/g, "").trim();
+    if (!/^\d{12}$/.test(cleanPin)) {
+      return sendJson(res, 400, { ok: false, error: "Enter an exact 12-digit Activation PIN (digits only)." });
+    }
+    const authDb = readAuthDb();
+    const pinHash = hashPin12(cleanPin);
+    const rec = authDb.activationPins?.[pinHash];
+    if (!rec) {
+      return sendJson(res, 404, { ok: false, error: "Invalid 12-digit Activation PIN. Check with Rajnish Gupta after payment." });
+    }
+    if (rec.used) {
+      return sendJson(res, 409, { ok: false, error: "This 12-digit PIN has already been used (one-time use only)." });
+    }
+
+    // Burn PIN permanently (one-time use)
+    rec.used = true;
+    rec.usedByUserId = activeUid || "guest";
+    rec.usedAt = new Date().toISOString();
+    writeAuthDb(authDb);
+
+    const planMeta = ASTRA_DATA.subscriptionPlans.find((p) => p.id === rec.planId) || { name: "Astra Pro", priceINR: 99 };
+    const nextCycle = new Date(Date.now() + (rec.days || 30) * 24 * 60 * 60 * 1000).toISOString();
+    const invoice = {
+      id: "PIN-" + Math.random().toString(36).slice(2, 8).toUpperCase(),
+      planId: rec.planId,
+      planName: planMeta.name,
+      grossINR: planMeta.priceINR,
+      cashbackUsedINR: 0,
+      paidINR: planMeta.priceINR,
+      receiverUpi: OWNER_UPI_ID,
+      utr: `12D-PIN-${rec.masked}`,
+      method: "One-Time 12-Digit Activation PIN",
+      status: "verified",
+      date: new Date().toISOString()
+    };
+
+    state.billing = {
+      ...state.billing,
+      planId: rec.planId,
+      status: "active",
+      activatedWithPin: rec.masked,
+      nextBillingAt: nextCycle,
+      invoices: [invoice, ...(state.billing.invoices || [])].slice(0, 20)
+    };
+    state.billing.receivedPayments = [
+      {
+        id: "pay_" + Date.now(),
+        amountINR: planMeta.priceINR,
+        payerName: reqUser?.name || state.profile.name || "Subscriber",
+        payerUpi: state.billing.upiId || "UPI",
+        receiverUpi: OWNER_UPI_ID,
+        utr: `PIN ${rec.masked}`,
+        purpose: `${planMeta.name} (12-Digit PIN Unlocked)`,
+        status: "verified",
+        ts: new Date().toISOString()
+      },
+      ...(state.billing.receivedPayments || [])
+    ].slice(0, 30);
+    writeDb(state);
+
+    return sendJson(res, 200, { ok: true, unlocked: true, billing: state.billing, invoice });
+  }
+
   if (method === "POST" && pathname === "/api/billing/cancel") {
     state.billing.status = "cancelled";
     writeDb(state);
@@ -1852,6 +2000,7 @@ async function handleApi(req, res, urlObj) {
 
   // Advanced AI Endpoints: Bio-Sync Autopilot & Live Oral Viva
   if (method === "POST" && pathname === "/api/advanced/biosync") {
+    if (!requireProAccess(state)) return;
     const dateStr = body.dateStr || state.planner.activeDate || todayISO();
     const battery = Number(body.battery) || 75;
     const mood = body.mood || "sharp";
@@ -1865,6 +2014,7 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (method === "POST" && pathname === "/api/advanced/viva-submit") {
+    if (!requireProAccess(state)) return;
     const evalRes = ASTRA_AI.evaluateVivaAnswer(body);
     const coins = evalRes.score >= 70 ? 40 : 15;
     const inrBonus = evalRes.score >= 80 ? 5 : 0;

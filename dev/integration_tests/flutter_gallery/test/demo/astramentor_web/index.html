@@ -144,6 +144,15 @@
         </div>
       </header>
 
+      <!-- Live 7-Day Trial Countdown / Pro Lock Banner -->
+      <div class="glass-card trial-global-bar hidden" id="trial-global-bar">
+        <div class="trial-global-left">
+          <span class="subj-cat" id="trial-global-badge">⏳ 7-Day Trial</span>
+          <strong id="trial-global-text">Free Trial active — 7d 00h left</strong>
+        </div>
+        <button type="button" class="btn btn-sm btn-glow" id="trial-global-cta-btn">🔑 Unlock with 12-Digit PIN / ₹99</button>
+      </div>
+
       <!-- VIEW 1: OVERVIEW / COMMAND CENTER -->
       <section class="view active" id="view-overview">
         <div class="hero-banner glass-card tilt-card">
@@ -758,6 +767,22 @@
 
         <!-- 3 Pricing Tiers -->
         <div class="pricing-grid" id="pricing-tiers-grid"></div>
+
+        <!-- ONE SINGLE PLACE: 12-Digit One-Time Activation PIN Box -->
+        <div class="glass-card pin-unlock-card" id="single-pin-unlock-card">
+          <div class="panel-head" style="margin-bottom:6px;">
+            <div>
+              <h3>🔑 Activate Pro with 12-Digit One-Time PIN</h3>
+              <p class="muted">Payment (₹99 / ₹249) ke baad mila <strong>12-digit PIN</strong> bas <strong>ek baar yahan daalein</strong> — 7-day trial khatam hone ke baad bhi saare locked features turant khul jaayenge (1 PIN = 1 time use).</p>
+            </div>
+            <span class="subj-cat" id="pin-card-status-pill">Ready to Activate</span>
+          </div>
+          <form id="redeem-pin-form" class="inline-form" style="margin-bottom:4px;">
+            <input type="text" id="redeem-pin-inp" class="input-field" maxlength="14" placeholder="Enter 12-digit Activation PIN (e.g. 849201374615)" required />
+            <button type="submit" class="btn btn-glow" id="redeem-pin-btn">🔓 Unlock All Features</button>
+          </form>
+          <div id="pin-active-banner" class="ai-rationale-box hidden" style="margin-top:8px;"></div>
+        </div>
 
         <!-- Locked Official Payment Receiver & Razorpay Gateway -->
         <div class="glass-card upi-connect-card">
@@ -1498,6 +1523,24 @@
           </div>
         </form>
         <div id="rzp-link-preview" class="ai-rationale-box hidden" style="margin-top:8px;"></div>
+
+        <div class="divider"></div>
+        <div class="panel-head" style="margin-bottom:6px;">
+          <h4>🔑 Generate 12-Digit One-Time Customer PIN</h4>
+          <button type="button" class="btn btn-sm btn-ghost danger-btn" id="owner-expire-trial-btn">⏱ Test Trial Expiry</button>
+        </div>
+        <form id="owner-gen-pin-form" class="stacked-form">
+          <div class="form-row-3">
+            <select id="owner-pin-plan" class="input-field">
+              <option value="pro99">Astra Pro (₹99 · 30d)</option>
+              <option value="creator249">Creator Elite (₹249 · 30d)</option>
+            </select>
+            <input type="text" id="owner-pin-note" class="input-field" placeholder="Customer name / phone" />
+            <button type="submit" class="btn btn-glow">Generate 12-Digit PIN</button>
+          </div>
+        </form>
+        <div id="owner-generated-pin-box" class="ai-rationale-box hidden" style="margin-top:8px;"></div>
+        <div class="ledger-list" id="owner-pins-list" style="margin-top:8px;max-height:140px;"></div>
 
         <div class="divider"></div>
         <div class="panel-head" style="margin-bottom:6px;">
