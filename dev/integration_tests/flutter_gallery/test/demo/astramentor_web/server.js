@@ -16,6 +16,7 @@ const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || "127.0.0.1";
 const OWNER_UPI_ID = "rajnishgupta3969-1@okaxis";
 const OWNER_PAYEE_NAME = "Rajnish Gupta";
+const OWNER_PIN = String(process.env.OWNER_PIN || "9900");
 const ROOT_DIR = __dirname;
 const DB_DIR = path.join(ROOT_DIR, "db");
 const USERS_DB_DIR = path.join(DB_DIR, "users");
@@ -30,7 +31,8 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
-  ".md": "text/markdown; charset=utf-8"
+  ".md": "text/markdown; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8"
 };
 
 function clone(obj) {
@@ -163,7 +165,11 @@ function readAuthDb() {
         webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || "",
         settlementUpi: "rajnishgupta3969-1@okaxis",
         updatedAt: null
-      }
+      },
+      usedUtrs: {},
+      trialUsedByUser: {},
+      pendingPayments: [],
+      dailyRewards: {}
     };
     fs.writeFileSync(AUTH_DB_PATH, JSON.stringify(init, null, 2), "utf8");
     return init;
@@ -190,7 +196,11 @@ function readAuthDb() {
         settlementUpi: "rajnishgupta3969-1@okaxis",
         updatedAt: null,
         ...(parsed.razorpay || {})
-      }
+      },
+      usedUtrs: parsed.usedUtrs || {},
+      trialUsedByUser: parsed.trialUsedByUser || {},
+      pendingPayments: Array.isArray(parsed.pendingPayments) ? parsed.pendingPayments : [],
+      dailyRewards: parsed.dailyRewards || {}
     };
   } catch {
     return {
@@ -310,7 +320,7 @@ function sendJson(res, statusCode, payload) {
     "Cache-Control": "no-store",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, x-gemini-key, Authorization"
+    "Access-Control-Allow-Headers": "Content-Type, x-gemini-key, Authorization, x-owner-pin"
   });
   res.end(body);
 }
@@ -1162,12 +1172,21 @@ async function handleApi(req, res, urlObj) {
     };
   };
 
+  const verifyOwnerPin = (req, b) => {
+    const provided = String(req.headers["x-owner-pin"] || b?.pin || "").trim();
+    if (!provided || provided.length !== OWNER_PIN.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(provided, "utf8"), Buffer.from(OWNER_PIN, "utf8"));
+  };
+
   if (method === "GET" && pathname === "/api/razorpay/config") {
     const authDb = readAuthDb();
     return sendJson(res, 200, { ok: true, razorpay: getSafeRazorpayConfig(authDb) });
   }
 
   if (method === "PUT" && pathname === "/api/razorpay/config") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required to configure Razorpay keys" });
+    }
     const authDb = readAuthDb();
     const keyId = String(body.keyId || "").trim();
     const keySecret = String(body.keySecret || "").trim();
@@ -1192,6 +1211,9 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (method === "DELETE" && pathname === "/api/razorpay/config") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required" });
+    }
     const authDb = readAuthDb();
     authDb.razorpay = {
       keyId: "",
@@ -1347,6 +1369,9 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (method === "POST" && pathname === "/api/razorpay/create-payment-link") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required to generate Razorpay link" });
+    }
     const authDb = readAuthDb();
     const keyId = String(authDb.razorpay?.keyId || process.env.RAZORPAY_KEY_ID || "").trim();
     const keySecret = String(authDb.razorpay?.keySecret || process.env.RAZORPAY_KEY_SECRET || "").trim();
@@ -1411,6 +1436,9 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (method === "POST" && pathname === "/api/billing/record-payment") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required to log manual payments" });
+    }
     const amountINR = Math.max(1, Number(body.amountINR) || 99);
     const utr = String(body.utr || "").trim();
     if (!/^[a-zA-Z0-9]{8,24}$/.test(utr)) {
@@ -1424,7 +1452,7 @@ async function handleApi(req, res, urlObj) {
       receiverUpi: OWNER_UPI_ID,
       utr,
       purpose: String(body.purpose || "Direct UPI Payment").trim(),
-      status: "recorded",
+      status: "approved",
       ts: new Date().toISOString()
     };
     state.billing.receivedPayments = [entry, ...(state.billing.receivedPayments || [])].slice(0, 30);
@@ -1433,6 +1461,17 @@ async function handleApi(req, res, urlObj) {
   }
 
   if (method === "POST" && pathname === "/api/billing/start-trial") {
+    const authDb = readAuthDb();
+    const trialKey = activeUid || "guest";
+    if (authDb.trialUsedByUser[trialKey]) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: "1-Week Free Trial already used on this account. Please upgrade to ₹99/mo Pro."
+      });
+    }
+    authDb.trialUsedByUser[trialKey] = true;
+    writeAuthDb(authDb);
+
     const now = Date.now();
     const ends = now + 7 * 24 * 60 * 60 * 1000;
     state.billing = {
@@ -1454,11 +1493,20 @@ async function handleApi(req, res, urlObj) {
     const walletAvail = useCashback ? Math.min(planMeta.priceINR, Number(state.earning.walletBalanceINR) || 0) : 0;
     const netPaid = Math.max(0, planMeta.priceINR - walletAvail);
     const utr = String(body.utr || "").trim();
+    const utrUpper = utr.toUpperCase();
 
     if (netPaid > 0 && !/^[a-zA-Z0-9]{8,24}$/.test(utr)) {
       return sendJson(res, 400, {
         ok: false,
         error: `Please pay ₹${netPaid} to ${OWNER_UPI_ID} and enter your valid UTR / Transaction Reference Number (8-24 chars).`
+      });
+    }
+
+    const authDb = readAuthDb();
+    if (netPaid > 0 && authDb.usedUtrs[utrUpper]) {
+      return sendJson(res, 409, {
+        ok: false,
+        error: "This UTR / Reference Number has already been submitted. Duplicate UTRs are blocked."
       });
     }
 
@@ -1483,35 +1531,131 @@ async function handleApi(req, res, urlObj) {
       paidINR: netPaid,
       receiverUpi: OWNER_UPI_ID,
       utr: netPaid === 0 ? "CASHBACK_100PCT" : utr,
-      method: netPaid === 0 ? "100% Study Cashback" : "Direct UPI QR",
+      method: netPaid === 0 ? "100% Study Cashback" : "Direct UPI QR (UTR Verification)",
+      status: netPaid === 0 ? "verified" : "pending_verification",
       date: new Date().toISOString()
     };
+
     if (netPaid > 0) {
+      const payId = "pay_" + Date.now();
+      authDb.usedUtrs[utrUpper] = {
+        userId: activeUid || "guest",
+        amountINR: netPaid,
+        status: "pending",
+        ts: new Date().toISOString()
+      };
+      authDb.pendingPayments.unshift({
+        id: payId,
+        invoiceId: invoice.id,
+        userId: activeUid || null,
+        userName: reqUser?.name || state.profile.name || "Guest User",
+        phone: reqUser?.phone || "",
+        email: reqUser?.email || "",
+        planId,
+        planName: planMeta.name,
+        amountINR: netPaid,
+        utr,
+        payerUpi: body.upiId || "",
+        receiverUpi: OWNER_UPI_ID,
+        status: "pending",
+        ts: new Date().toISOString()
+      });
+      authDb.pendingPayments = authDb.pendingPayments.slice(0, 100);
+      writeAuthDb(authDb);
+
       state.billing.receivedPayments = [
         {
-          id: "pay_" + Date.now(),
+          id: payId,
           amountINR: netPaid,
           payerName: reqUser?.name || state.profile.name || "Subscriber",
           payerUpi: body.upiId || "",
           receiverUpi: OWNER_UPI_ID,
           utr,
-          purpose: `${planMeta.name} Subscription`,
-          status: "utr-submitted",
+          purpose: `${planMeta.name} (Pending Owner Verify)`,
+          status: "pending_verification",
           ts: new Date().toISOString()
         },
         ...(state.billing.receivedPayments || [])
       ].slice(0, 30);
     }
+
     state.billing = {
       ...state.billing,
       planId,
-      status: "active",
+      status: netPaid === 0 ? "active" : "pending_verification",
       upiId: body.upiId || state.billing.upiId || "",
-      nextBillingAt: nextCycle,
+      nextBillingAt: netPaid === 0 ? nextCycle : state.billing.nextBillingAt,
       invoices: [invoice, ...(state.billing.invoices || [])].slice(0, 20)
     };
     writeDb(state);
-    return sendJson(res, 200, { ok: true, billing: state.billing, earning: state.earning, invoice });
+    return sendJson(res, 200, {
+      ok: true,
+      pendingVerification: netPaid > 0,
+      billing: state.billing,
+      earning: state.earning,
+      invoice
+    });
+  }
+
+  // Owner Admin Endpoints (Protected by OWNER_PIN)
+  if (method === "POST" && pathname === "/api/owner/login") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Invalid Owner PIN" });
+    }
+    const authDb = readAuthDb();
+    return sendJson(res, 200, {
+      ok: true,
+      razorpay: getSafeRazorpayConfig(authDb),
+      pendingPayments: authDb.pendingPayments || [],
+      totalUsers: Object.keys(authDb.users || {}).length
+    });
+  }
+
+  if (method === "GET" && pathname === "/api/owner/pending-payments") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required" });
+    }
+    const authDb = readAuthDb();
+    return sendJson(res, 200, { ok: true, pendingPayments: authDb.pendingPayments || [] });
+  }
+
+  match = pathname.match(/^\/api\/owner\/payments\/([^/]+)\/(approve|reject)$/);
+  if (match && method === "POST") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required" });
+    }
+    const payId = decodeURIComponent(match[1]);
+    const action = match[2];
+    const authDb = readAuthDb();
+    const pIdx = (authDb.pendingPayments || []).findIndex((x) => x.id === payId);
+    if (pIdx < 0) return sendJson(res, 404, { ok: false, error: "Payment record not found" });
+
+    const rec = authDb.pendingPayments[pIdx];
+    rec.status = action === "approve" ? "approved" : "rejected";
+    rec.reviewedAt = new Date().toISOString();
+    if (authDb.usedUtrs[rec.utr.toUpperCase()]) {
+      authDb.usedUtrs[rec.utr.toUpperCase()].status = rec.status;
+    }
+    writeAuthDb(authDb);
+
+    // Update target user's DB
+    const targetState = readDbForUser(rec.userId, null);
+    if (action === "approve") {
+      targetState.billing.planId = rec.planId;
+      targetState.billing.status = "active";
+      targetState.billing.nextBillingAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    } else if (targetState.billing.status === "pending_verification") {
+      targetState.billing.status = "trial";
+    }
+    targetState.billing.receivedPayments = (targetState.billing.receivedPayments || []).map((x) =>
+      x.id === payId ? { ...x, status: rec.status, purpose: `${rec.planName} (${rec.status.toUpperCase()})` } : x
+    );
+    targetState.billing.invoices = (targetState.billing.invoices || []).map((inv) =>
+      inv.id === rec.invoiceId ? { ...inv, status: rec.status } : inv
+    );
+    writeDbForUser(targetState, rec.userId);
+
+    return sendJson(res, 200, { ok: true, payment: rec, pendingPayments: authDb.pendingPayments });
   }
 
   if (method === "POST" && pathname === "/api/billing/cancel") {
@@ -1522,18 +1666,26 @@ async function handleApi(req, res, urlObj) {
 
   // Earning Wallet, Cashback, Bounties, Marketplace Packs & Contracts
   if (method === "POST" && pathname === "/api/earning/reward") {
-    const amountINR = Math.max(0, Number(body.amountINR) || 0);
-    const coins = Math.max(0, Number(body.coins) || 0);
+    const reqAmt = Math.min(10, Math.max(0, Number(body.amountINR) || 0));
+    const coins = Math.min(50, Math.max(0, Number(body.coins) || 0));
+    const authDb = readAuthDb();
+    const dKey = `${activeUid || "guest"}_${todayISO()}`;
+    const usedToday = Number(authDb.dailyRewards[dKey]) || 0;
+    const allowedAmt = Math.max(0, Math.min(reqAmt, 25 - usedToday));
+    if (allowedAmt > 0) {
+      authDb.dailyRewards[dKey] = usedToday + allowedAmt;
+      writeAuthDb(authDb);
+    }
     const label = String(body.label || "Focus Consistency Reward");
-    state.earning.walletBalanceINR = (state.earning.walletBalanceINR || 0) + amountINR;
-    state.earning.totalEarnedINR = (state.earning.totalEarnedINR || 0) + amountINR;
-    state.earning.cashbackTowardProINR = Math.min(99, (state.earning.cashbackTowardProINR || 0) + amountINR);
+    state.earning.walletBalanceINR = (state.earning.walletBalanceINR || 0) + allowedAmt;
+    state.earning.totalEarnedINR = (state.earning.totalEarnedINR || 0) + allowedAmt;
+    state.earning.cashbackTowardProINR = Math.min(99, (state.earning.cashbackTowardProINR || 0) + allowedAmt);
     state.earning.astraCoins = (state.earning.astraCoins || 0) + coins;
-    if (amountINR > 0 || coins > 0) {
+    if (allowedAmt > 0 || coins > 0) {
       state.earning.transactions.unshift({
         id: "tx_" + Date.now(),
         label,
-        amountINR,
+        amountINR: allowedAmt,
         coins,
         type: "credit",
         ts: new Date().toISOString()
@@ -1619,6 +1771,9 @@ async function handleApi(req, res, urlObj) {
 
   match = pathname.match(/^\/api\/earning\/packs\/([^/]+)\/simulate-sale$/);
   if (match && method === "POST") {
+    if (!verifyOwnerPin(req, body)) {
+      return sendJson(res, 401, { ok: false, error: "Owner PIN required" });
+    }
     const id = decodeURIComponent(match[1]);
     const pack = state.earning.marketplacePacks.find((p) => p.id === id);
     if (!pack) return sendJson(res, 404, { ok: false, error: "Pack not found" });

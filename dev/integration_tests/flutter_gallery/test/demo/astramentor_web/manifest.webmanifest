@@ -1,0 +1,18 @@
+{
+  "name": "AstraMentor AI — Study, Routine & Career OS",
+  "short_name": "AstraMentor",
+  "description": "Time-aware AI Study Planner, Routine Studio, Phone/Email OTP & ₹99/mo Pro OS.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070913",
+  "theme_color": "#8b5cf6",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
